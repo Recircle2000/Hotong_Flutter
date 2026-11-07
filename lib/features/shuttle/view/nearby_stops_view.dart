@@ -1041,6 +1041,8 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
                   routeName: routeName,
                   round: 0, // 회차 정보가 없으므로 0으로 설정
                   startTime: _formatTime(schedule.arrivalTime),
+                  date: viewModel.selectedDate.value,
+                  routeId: schedule.routeId,
                 ));
           },
           child: _buildScheduleListItem(
@@ -1076,6 +1078,8 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
                     routeName: routeName,
                     round: 0, // 회차 정보가 없으므로 0으로 설정
                     startTime: _formatTime(schedule.arrivalTime),
+                    date: viewModel.selectedDate.value,
+                    routeId: schedule.routeId,
                   ));
             },
             child: _buildScheduleListItem(

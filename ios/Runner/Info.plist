@@ -29,9 +29,9 @@
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
 		<key>NSLocationAlwaysUsageDescription</key>
-		<string>이 앱은 주변 버스 정류장을 확인하기 위해 위치 정보에 접근합니다.</string>
+		<string>주변 정류장을 찾고, 셔틀 지연을 제보할 때 정류장 근처에 있는지 확인하기 위해 위치 정보를 사용합니다. 위치는 서버로 전송되지 않습니다.</string>
 		<key>NSLocationWhenInUseUsageDescription</key>
-		<string>이 앱은 주변 버스 정류장을 확인하기 위해 위치 정보에 접근합니다.</string>
+		<string>주변 정류장을 찾고, 셔틀 지연을 제보할 때 정류장 근처에 있는지 확인하기 위해 위치 정보를 사용합니다. 위치는 서버로 전송되지 않습니다.</string>
 		<key>UIApplicationSupportsIndirectInputEvents</key>
 		<true/>
 		<key>UILaunchStoryboardName</key>

@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:io' show Platform;
 import 'package:get/get.dart';
+import 'package:hsro/features/shuttle/models/shuttle_delay_models.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
+import 'package:hsro/features/shuttle/services/shuttle_delay_service.dart';
+import 'package:hsro/features/shuttle/utils/shuttle_delay_logic.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_delay_report_sheet.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_delay_widgets.dart';
 
 class ShuttleRouteDetailView extends StatefulWidget {
   final int scheduleId;
@@ -14,12 +21,20 @@ class ShuttleRouteDetailView extends StatefulWidget {
   final int round;
   final String startTime;
 
+  /// 운행 날짜(yyyy-MM-dd). null이면 오늘로 본다.
+  final String? date;
+
+  /// 지연 제보에 쓰는 노선 ID. 모르면 지연 상태의 노선 ID를 쓴다.
+  final int? routeId;
+
   const ShuttleRouteDetailView({
     Key? key,
     required this.scheduleId,
     required this.routeName,
     required this.round,
     required this.startTime,
+    this.date,
+    this.routeId,
   }) : super(key: key);
 
   @override
@@ -28,10 +43,25 @@ class ShuttleRouteDetailView extends StatefulWidget {
 
 class _ShuttleRouteDetailViewState extends State<ShuttleRouteDetailView> {
   final ShuttleViewModel viewModel = Get.find<ShuttleViewModel>();
+  final ShuttleDelayService? _delayService =
+      Get.isRegistered<ShuttleDelayService>()
+          ? Get.find<ShuttleDelayService>()
+          : null;
+  // 오늘 회차를 볼 때만 지연 상태를 구독한다.
+  late final bool _watchDelay =
+      _delayService != null && _delayService.isToday(widget.date);
+  Timer? _clockTimer;
 
   @override
   void initState() {
     super.initState();
+    if (_watchDelay) {
+      _delayService!.startPolling();
+      // 제보 버튼이 보이는 시간대가 지나가도록 주기적으로 다시 그린다.
+      _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) setState(() {});
+      });
+    }
     // 화면 진입 시 정류장 경유 목록 조회
     WidgetsBinding.instance.addPostFrameCallback((_) {
       viewModel.fetchScheduleStops(widget.scheduleId).then((success) {
@@ -82,6 +112,21 @@ class _ShuttleRouteDetailViewState extends State<ShuttleRouteDetailView> {
     }
   }
 
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    if (_watchDelay) _delayService?.stopPolling();
+    super.dispose();
+  }
+
+  // 오늘이고 스위치가 켜져 있을 때의 이 회차 지연 상태
+  ShuttleRunDelay? get _delay {
+    if (!_watchDelay || !_delayService!.enabled.value) return null;
+    return _delayService.delays[widget.scheduleId];
+  }
+
+  bool get _delayEnabled => _watchDelay && _delayService!.enabled.value;
+
   static const Color _shuttleColor = Color(0xFFB83227);
   static const List<FontFeature> _tabular = [FontFeature.tabularFigures()];
 
@@ -100,6 +145,11 @@ class _ShuttleRouteDetailViewState extends State<ShuttleRouteDetailView> {
         ),
       ),
       body: Obx(() {
+        // 지연 상태가 바뀌면 다시 그린다.
+        if (_watchDelay) {
+          _delayService!.enabled.value;
+          _delayService.delays.length;
+        }
         // 로딩/빈 상태/목록 상태 전환
         if (viewModel.isLoadingStops.value) {
           return Column(
@@ -206,15 +256,66 @@ class _ShuttleRouteDetailViewState extends State<ShuttleRouteDetailView> {
             ),
           ),
           const SizedBox(height: 4),
-          Text(
-            summary,
-            style: TextStyle(
-              fontSize: 14,
-              color: Theme.of(context).hintColor,
-              fontFeatures: _tabular,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  summary,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Theme.of(context).hintColor,
+                    fontFeatures: _tabular,
+                  ),
+                ),
+              ),
+              if (_canReport) _buildDelayReportButton(departureTime),
+            ],
           ),
+          if (_delay != null)
+            ShuttleDelayCaption(
+              run: _delay,
+              stops: viewModel.scheduleStops,
+              padding: const EdgeInsets.only(top: 8),
+            ),
         ],
+      ),
+    );
+  }
+
+  int? get _reportRouteId => widget.routeId ?? _delay?.routeId;
+
+  // 첫 정류장 5분 전 ~ 마지막 정류장 60분 뒤에만 제보 버튼을 보여 준다.
+  bool get _canReport {
+    if (!_delayEnabled || _reportRouteId == null) return false;
+    final stops = viewModel.scheduleStops;
+    return isReportWindowOpen(stops, _delayService!.now(), run: _delay);
+  }
+
+  Widget _buildDelayReportButton(String departureTime) {
+    final color = _accentColor;
+    return TextButton.icon(
+      key: const ValueKey('shuttle-delay-report-button'),
+      onPressed: () {
+        HapticFeedback.lightImpact();
+        showShuttleDelayReportSheet(
+          context,
+          routeId: _reportRouteId!,
+          scheduleId: widget.scheduleId,
+          stops: viewModel.scheduleStops.toList(),
+          scheduleLabel: (id) => id == widget.scheduleId ? departureTime : null,
+          service: _delayService,
+        );
+      },
+      style: TextButton.styleFrom(
+        foregroundColor: color,
+        backgroundColor: color.withValues(alpha: 0.10),
+        visualDensity: VisualDensity.compact,
+        shape: const StadiumBorder(),
+      ),
+      icon: const Icon(Icons.campaign_outlined, size: 16),
+      label: const Text(
+        '지연 제보',
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
       ),
     );
   }
@@ -308,8 +409,12 @@ class _ShuttleRouteDetailViewState extends State<ShuttleRouteDetailView> {
             children: [
               SizedBox(
                 width: 48,
-                child: Text(
-                  _shortTime(stop.arrivalTime),
+                // 확정 지연이면 보정 시간(굵게)과 원래 시간(취소선)을 두 줄로 쌓는다.
+                child: ShuttleDelayedTime(
+                  scheduledTime: _shortTime(stop.arrivalTime),
+                  stopOrder: stop.stopOrder,
+                  run: _delay,
+                  vertical: true,
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: isEndpoint ? FontWeight.w600 : FontWeight.w400,

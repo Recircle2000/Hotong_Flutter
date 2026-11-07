@@ -1,5 +1,6 @@
 import 'dart:math';
 
+/// 무작위 UUID v4. 택시 요청 ID와 셔틀 제보용 익명 기기 ID에 함께 쓴다.
 String newTaxiUuid() {
   final random = Random.secure();
   final bytes = List<int>.generate(16, (_) => random.nextInt(256));

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:hsro/features/taxi/models/taxi_models.dart';
 import 'package:hsro/features/taxi/repository/taxi_repository.dart';
 import 'package:hsro/features/taxi/utils/taxi_departure_time.dart';
-import 'package:hsro/features/taxi/utils/taxi_ids.dart';
+import 'package:hsro/core/utils/uuid.dart';
 import 'package:hsro/features/taxi/widgets/taxi_app_bar_leading.dart';
 import 'package:hsro/features/taxi/widgets/taxi_departure_time_card.dart';
 import 'package:hsro/features/taxi/widgets/taxi_location_field.dart';

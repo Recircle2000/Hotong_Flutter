@@ -37,9 +37,17 @@ class BusDataRelease {
 
 /// `/api/app-config` 응답. 서버가 구버전이면 없는 필드는 null로 둔다.
 class AppConfig {
-  const AppConfig({this.taxiEnabled, this.busTimetable, this.busStatic});
+  const AppConfig({
+    this.taxiEnabled,
+    this.busTimetable,
+    this.busStatic,
+    this.shuttleDelayReportEnabled,
+  });
 
   final bool? taxiEnabled;
+
+  /// 셔틀 지연 제보 스위치. 서버가 구버전이면 null.
+  final bool? shuttleDelayReportEnabled;
   final BusDataRelease? busTimetable;
   final BusDataRelease? busStatic;
 
@@ -47,8 +55,11 @@ class AppConfig {
     final busData = json['bus_data'];
     final busDataMap = busData is Map<String, dynamic> ? busData : null;
     final taxiEnabled = json['taxi_enabled'];
+    final shuttleDelayEnabled = json['shuttle_delay_report_enabled'];
     return AppConfig(
       taxiEnabled: taxiEnabled is bool ? taxiEnabled : null,
+      shuttleDelayReportEnabled:
+          shuttleDelayEnabled is bool ? shuttleDelayEnabled : null,
       busTimetable: BusDataRelease.tryParse(busDataMap?['timetable']),
       busStatic: BusDataRelease.tryParse(busDataMap?['static']),
     );

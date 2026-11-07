@@ -5,7 +5,7 @@ import 'package:get/get.dart';
 import 'package:hsro/features/taxi/models/taxi_models.dart';
 import 'package:hsro/features/taxi/repository/taxi_repository.dart';
 import 'package:hsro/features/taxi/services/taxi_realtime_service.dart';
-import 'package:hsro/features/taxi/utils/taxi_ids.dart';
+import 'package:hsro/core/utils/uuid.dart';
 
 class TaxiChatViewModel extends GetxController with WidgetsBindingObserver {
   TaxiChatViewModel({

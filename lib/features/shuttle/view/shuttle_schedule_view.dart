@@ -6,9 +6,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:hsro/features/shuttle/models/shuttle_delay_models.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
+import 'package:hsro/features/shuttle/services/shuttle_delay_service.dart';
+import 'package:hsro/features/shuttle/utils/shuttle_delay_logic.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_delay_report_sheet.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_delay_widgets.dart';
 import 'package:hsro/shared/widgets/auto_scroll_text.dart';
 import 'package:intl/intl.dart';
 
@@ -40,6 +45,12 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
       Duration(milliseconds: 220);
 
   final ShuttleViewModel viewModel = Get.find<ShuttleViewModel>();
+  // 지연 제보 상태. 앱 시작 때 등록하지만 테스트처럼 없을 수도 있다.
+  final ShuttleDelayService? _delayService =
+      Get.isRegistered<ShuttleDelayService>()
+          ? Get.find<ShuttleDelayService>()
+          : null;
+  bool _delayPolling = false;
   final ScrollController _scheduleScrollController = ScrollController();
   final Map<int, GlobalKey> _scheduleRowKeys = <int, GlobalKey>{};
   final Map<int, Alignment> _rowSizeAlignments = <int, Alignment>{};
@@ -73,6 +84,12 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
       },
     );
 
+    // 오늘 시간표를 볼 때만 지연 상태를 주기적으로 받는다.
+    if (_delayService != null && _isViewingToday()) {
+      _delayService.startPolling();
+      _delayPolling = true;
+    }
+
     // 진입 시 스케줄이 없으면 먼저 조회
     if (viewModel.schedules.isEmpty) {
       viewModel.fetchSchedules(widget.routeId, widget.date);
@@ -82,6 +99,7 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
   @override
   void dispose() {
     _currentTimeRefreshTimer?.cancel();
+    if (_delayPolling) _delayService?.stopPolling();
     _scheduleScrollController.dispose();
     super.dispose();
   }
@@ -652,22 +670,51 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
     }
   }
 
+  /// 오늘이고 서버 스위치가 켜져 있을 때만 지연을 보여 준다.
+  bool get _isDelayActive =>
+      _delayService != null &&
+      _delayService.enabled.value &&
+      _isViewingToday();
+
+  Map<int, ShuttleRunDelay> get _activeDelays =>
+      _isDelayActive ? _delayService!.delays : const <int, ShuttleRunDelay>{};
+
+  ShuttleRunDelay? _delayFor(int scheduleId) => _activeDelays[scheduleId];
+
+  // 서버 시각으로 보정한 지금
+  DateTime _now() => _delayService?.now() ?? DateTime.now();
+
   int? _getEmphasizedScheduleId() {
     if (!_isViewingToday() || viewModel.schedules.isEmpty) {
       return null;
     }
 
-    final now = DateTime.now();
-    final futureSchedules = viewModel.schedules
-        .where((schedule) => !schedule.startTime.isBefore(now))
-        .toList()
-      ..sort((a, b) => a.startTime.compareTo(b.startTime));
+    // 확정 지연을 더한 출발 시각으로 다음 출발을 고르고, 결행 회차는 건너뛴다.
+    return emphasizedScheduleId(
+      schedules: viewModel.schedules,
+      now: _now(),
+      delays: _activeDelays,
+    );
+  }
 
-    if (futureSchedules.isNotEmpty) {
-      return futureSchedules.first.id;
-    }
+  String? _scheduleStartLabel(int scheduleId) {
+    final schedule =
+        viewModel.schedules.firstWhereOrNull((item) => item.id == scheduleId);
+    return schedule == null
+        ? null
+        : DateFormat('HH:mm').format(schedule.startTime);
+  }
 
-    return null;
+  void _openDelayReport(int scheduleId, List<ScheduleStop> stops) {
+    HapticFeedback.lightImpact();
+    showShuttleDelayReportSheet(
+      context,
+      routeId: widget.routeId,
+      scheduleId: scheduleId,
+      stops: stops,
+      scheduleLabel: _scheduleStartLabel,
+      service: _delayService,
+    );
   }
 
   @override
@@ -1056,6 +1103,8 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
 
     return Obx(
       () {
+        // 지연 상태가 바뀌면 목록을 다시 그린다.
+        _delayService?.delays.length;
         final emphasizedScheduleId = _getEmphasizedScheduleId();
 
         // 로딩/빈 상태/목록 상태 전환
@@ -1191,6 +1240,7 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
     final actionColor = isExpanded
         ? Theme.of(context).colorScheme.primary
         : Theme.of(context).hintColor;
+    final delay = _delayFor(schedule.id);
 
     // 회차 행과 인라인 상세 영역을 함께 렌더링
     return Container(
@@ -1240,12 +1290,30 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
                     Expanded(
                       flex: 4,
                       child: _buildScheduleTimeSection(
-                        startChild: Text(
-                          DateFormat('HH:mm').format(schedule.startTime),
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: emphasizedTextColor,
-                          ),
+                        startChild: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              DateFormat('HH:mm').format(schedule.startTime),
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: emphasizedTextColor,
+                              ),
+                            ),
+                            if (delay != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: ShuttleDelayBadge(
+                                  run: delay,
+                                  finished: isScheduleFinished(
+                                    schedule,
+                                    _now(),
+                                    delay,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                         indicator: Icon(
                           Icons.arrow_forward_rounded,
@@ -1339,6 +1407,10 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
     }
 
     final stops = _inlineStopsCache[scheduleId];
+    final delay = _delayFor(scheduleId);
+    final canReport = _isDelayActive &&
+        stops != null &&
+        isReportWindowOpen(stops, _now(), run: delay);
     final isNoStops = _noStopsScheduleIds.contains(scheduleId);
     if (isNoStops || stops == null || stops.isEmpty) {
       return _buildInlineCardShell(
@@ -1403,6 +1475,10 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
                   ),
                 ),
                 const Spacer(),
+                if (canReport) ...[
+                  _buildDelayReportButton(scheduleId, stops),
+                  const SizedBox(width: 6),
+                ],
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1425,6 +1501,12 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
               ],
             ),
           ),
+          if (delay != null)
+            ShuttleDelayCaption(
+              run: delay,
+              stops: stops,
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+            ),
           Divider(
             height: 1,
             thickness: 1,
@@ -1476,7 +1558,8 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
               thickness: 1,
               color: Colors.grey.withValues(alpha: 0.2),
             ),
-            itemBuilder: (context, index) => _buildInlineStopItem(stops[index]),
+            itemBuilder: (context, index) =>
+                _buildInlineStopItem(stops[index], delay),
           ),
         ],
       ),
@@ -1503,7 +1586,38 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
     );
   }
 
-  Widget _buildInlineStopItem(ScheduleStop stop) {
+  Widget _buildDelayReportButton(int scheduleId, List<ScheduleStop> stops) {
+    final color = shuttleDelayRed(context);
+    return Material(
+      color: color.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        key: const ValueKey('shuttle-delay-report-button'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => _openDelayReport(scheduleId, stops),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.campaign_outlined, size: 13, color: color),
+              const SizedBox(width: 3),
+              Text(
+                '지연 제보',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInlineStopItem(ScheduleStop stop, ShuttleRunDelay? delay) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
       child: Row(
@@ -1538,11 +1652,15 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      _formatArrivalTime(stop.arrivalTime),
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.primary,
+                    Flexible(
+                      child: ShuttleDelayedTime(
+                        scheduledTime: _formatArrivalTime(stop.arrivalTime),
+                        stopOrder: stop.stopOrder,
+                        run: delay,
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 4),

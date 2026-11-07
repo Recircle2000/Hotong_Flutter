@@ -16,6 +16,7 @@ import 'package:hsro/core/utils/bus_times_loader.dart';
 import 'package:hsro/core/utils/env_config.dart';
 import 'package:hsro/features/auth/view/taxi_auth_gate_view.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
+import 'package:hsro/features/shuttle/services/shuttle_delay_service.dart';
 import 'package:hsro/features/taxi/repository/taxi_repository.dart';
 import 'package:hsro/features/taxi/services/taxi_availability_service.dart';
 import 'package:hsro/features/taxi/services/taxi_push_messaging.dart';
@@ -63,6 +64,8 @@ void main() async {
     await TaxiAvailabilityService(authService: authService).init(),
     permanent: true,
   );
+  // 셔틀 지연 제보 스위치와 회차별 지연 상태. 저장된 스위치 값만 읽고 네트워크는 기다리지 않는다.
+  Get.put(await ShuttleDelayService().init(), permanent: true);
   await _initTaxiPush(authService);
   await FlutterNaverMap().init(
       clientId: EnvConfig.naverMapClientId,
