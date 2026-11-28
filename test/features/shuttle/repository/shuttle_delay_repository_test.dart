@@ -213,7 +213,24 @@ void main() {
                 'schedule_id': 2,
                 'status': 'not_yet',
                 'delay_minutes': -2,
-                'not_yet': {'count': 2, 'as_of': '2026-11-07T08:39:00'},
+                'not_yet': {
+                  'count': 2,
+                  'as_of': '2026-11-07T08:39:00',
+                  // 순서가 뒤섞여 와도 정류장 순서로 정리한다.
+                  'stops': [
+                    {
+                      'stop_order': 4,
+                      'count': 1,
+                      'as_of': '2026-11-07T08:39:00',
+                      'skip_possible': true,
+                    },
+                    {
+                      'stop_order': 2,
+                      'count': 1,
+                      'as_of': '2026-11-07T08:31:00',
+                    },
+                  ],
+                },
                 'skip_possible': true,
               },
               {
@@ -230,6 +247,15 @@ void main() {
                 ],
               },
               {'schedule_id': 6, 'status': 'brand_new_status'},
+            ],
+            'skip_prone_stops': [
+              {
+                'route_id': 2,
+                'station_id': 6,
+                'start': '07:30',
+                'end': '09:30',
+              },
+              {'route_id': 2},
             ],
           });
         }),
@@ -256,6 +282,16 @@ void main() {
       expect(notYet.delayMinutes, -2);
       expect(notYet.notYet?.count, 2);
       expect(notYet.skipPossible, isTrue);
+      final stops = notYet.notYet!.stops;
+      expect(stops.map((e) => e.stopOrder), [2, 4]);
+      expect(stops.last.skipPossible, isTrue);
+      expect(stops.first.skipPossible, isFalse);
+      expect(stops.first.asOf, DateTime(2026, 11, 7, 8, 31));
+      // 그 정류장이나 앞 정류장 제보 중 가장 가까운 것
+      expect(notYet.notYet!.forStop(1), isNull);
+      expect(notYet.notYet!.forStop(3)?.stopOrder, 2);
+      expect(notYet.notYet!.forStop(4)?.stopOrder, 4);
+      expect(notYet.notYet!.forStop(6)?.stopOrder, 4);
 
       expect(
         response.items[2].status,
@@ -264,6 +300,13 @@ void main() {
       expect(response.items[2].cancelReporterCount, 2);
       expect(response.items[3].status, ShuttleRunDelayStatus.cancelled);
       expect(response.items[4].skippedAt(3)?.confirmed, isFalse);
+
+      // 형식이 틀린 직행 가능 정류장은 버린다.
+      final skipProne = response.skipProneStops.single;
+      expect(skipProne.routeId, 2);
+      expect(skipProne.stationId, 6);
+      expect(skipProne.startMinutes, 7 * 60 + 30);
+      expect(skipProne.endMinutes, 9 * 60 + 30);
     });
 
     test('non-200 throws', () async {

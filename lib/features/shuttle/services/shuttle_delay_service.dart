@@ -8,12 +8,42 @@ import 'package:hsro/core/repository/app_config_repository.dart';
 import 'package:hsro/core/services/anonymous_device_id.dart';
 import 'package:hsro/core/services/preferences_service.dart';
 import 'package:hsro/features/shuttle/models/shuttle_delay_models.dart';
+import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/repository/shuttle_delay_repository.dart';
 import 'package:intl/intl.dart';
 
 /// Analytics 이벤트 기록. 정류장·노선·회차·시각·위치는 파라미터에 넣지 않는다.
 typedef ShuttleDelayAnalytics =
     void Function(String name, Map<String, Object> parameters);
+
+/// "탑승 중" 표시. 이 회차를 타고 승차~하차 구간을 지나는 동안 정류장마다 한 번에 제보하게 한다.
+///
+/// 기기 안에만 두고 서버로 보내지 않는다. 앱을 완전히 종료하면 사라진다.
+class ShuttleRidingSession {
+  const ShuttleRidingSession({
+    required this.date,
+    required this.routeId,
+    required this.scheduleId,
+    required this.stops,
+    required this.boardingIndex,
+    required this.alightingIndex,
+    required this.startedAt,
+    this.label,
+  });
+
+  final String date;
+  final int routeId;
+  final int scheduleId;
+  final List<ScheduleStop> stops;
+  final int boardingIndex;
+  final int alightingIndex;
+  final DateTime startedAt;
+
+  /// "10:00 아캠→천캠" 같은 회차 이름
+  final String? label;
+
+  ScheduleStop get alightingStop => stops[alightingIndex];
+}
 
 /// 셔틀 지연 제보 상태. 시간표와 회차 상세가 함께 구독한다.
 class ShuttleDelayService extends GetxService with WidgetsBindingObserver {
@@ -48,8 +78,14 @@ class ShuttleDelayService extends GetxService with WidgetsBindingObserver {
   /// 오늘 회차별 지연 상태 (schedule_id → 상태)
   final delays = <int, ShuttleRunDelay>{}.obs;
 
+  /// 만차면 안 서고 직행하는 일이 잦은 정류장 (관리자 설정)
+  final skipProneStops = <ShuttleSkipProneStop>[].obs;
+
   /// 오늘 이 기기에서 보낸 제보
   final myReports = <MyShuttleDelayReport>[].obs;
+
+  /// 지금 타고 있다고 표시한 회차. 없으면 null.
+  final ridingSession = Rxn<ShuttleRidingSession>();
 
   /// 서버 시각 − 기기 시각
   Duration serverOffset = Duration.zero;
@@ -66,6 +102,15 @@ class ShuttleDelayService extends GetxService with WidgetsBindingObserver {
   String get today => DateFormat('yyyy-MM-dd').format(now());
 
   bool isToday(String? date) => date == null || date == today;
+
+  /// 지금 이 노선 정류장이 만차 직행이 잦은 시간대인지
+  bool isSkipProne({required int routeId, required int? stationId}) {
+    if (stationId == null) return false;
+    final at = now();
+    return skipProneStops.any(
+      (item) => item.covers(routeId: routeId, stationId: stationId, at: at),
+    );
+  }
 
   Future<ShuttleDelayService> init() async {
     enabled.value = await _preferences.getBoolOrDefault(
@@ -87,7 +132,10 @@ class ShuttleDelayService extends GetxService with WidgetsBindingObserver {
 
   Future<void> _setEnabled(bool value) async {
     enabled.value = value;
-    if (!value) delays.clear();
+    if (!value) {
+      delays.clear();
+      skipProneStops.clear();
+    }
     await _preferences.setBool(_enabledCacheKey, value);
   }
 
@@ -134,6 +182,7 @@ class ShuttleDelayService extends GetxService with WidgetsBindingObserver {
       delays.assignAll({
         for (final item in response.items) item.scheduleId: item,
       });
+      skipProneStops.assignAll(response.skipProneStops);
     } catch (_) {
       // 오프라인이면 마지막 상태를 그대로 둔다.
     }
@@ -213,6 +262,65 @@ class ShuttleDelayService extends GetxService with WidgetsBindingObserver {
       });
     }
   }
+
+  /// 이 회차를 타고 있다고 표시한다. 같은 회차면 하차 위치만 넓힌다.
+  ///
+  /// 인덱스가 정류장 목록과 맞지 않으면 무시한다.
+  void startRiding({
+    required int routeId,
+    required int scheduleId,
+    required List<ScheduleStop> stops,
+    required int boardingIndex,
+    int? alightingIndex,
+    String? label,
+  }) {
+    final alighting = alightingIndex ?? stops.length - 1;
+    if (stops.isEmpty ||
+        boardingIndex < 0 ||
+        alighting >= stops.length ||
+        alighting < boardingIndex) {
+      return;
+    }
+    final current = ridingSession.value;
+    if (current != null &&
+        current.scheduleId == scheduleId &&
+        current.date == today) {
+      if (alighting > current.alightingIndex) {
+        ridingSession.value = ShuttleRidingSession(
+          date: current.date,
+          routeId: current.routeId,
+          scheduleId: current.scheduleId,
+          stops: current.stops,
+          boardingIndex: current.boardingIndex,
+          alightingIndex: alighting,
+          startedAt: current.startedAt,
+          label: current.label ?? label,
+        );
+      }
+      return;
+    }
+    ridingSession.value = ShuttleRidingSession(
+      date: today,
+      routeId: routeId,
+      scheduleId: scheduleId,
+      stops: List.unmodifiable(stops),
+      boardingIndex: boardingIndex,
+      alightingIndex: alighting,
+      // 승차 정류장에서 방금 낸 도착 제보도 이어 보도록 조금 앞당긴다.
+      startedAt: now().subtract(const Duration(minutes: 2)),
+      label: label,
+    );
+    logEvent('shuttle_delay_riding_start');
+  }
+
+  void endRiding() {
+    if (ridingSession.value == null) return;
+    ridingSession.value = null;
+  }
+
+  bool isRiding(int scheduleId) =>
+      ridingSession.value?.scheduleId == scheduleId &&
+      ridingSession.value?.date == today;
 
   void logEvent(String name, [Map<String, Object> parameters = const {}]) {
     try {

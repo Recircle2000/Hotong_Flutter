@@ -18,6 +18,7 @@ import 'package:hsro/features/notice/viewmodel/notice_viewmodel.dart';
 import 'package:hsro/features/settings/view/settings_view.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
 import 'package:hsro/features/shuttle/view/shuttle_route_selection_view.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_riding_bar.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
@@ -183,6 +184,12 @@ class _HomeViewState extends State<HomeView>
           actions: [
             HomeCampusToggle(settingsViewModel: _settingsViewModel),
           ],
+        ),
+        // 셔틀을 타고 있다고 표시했으면 아래쪽에 두 줄로 다음 정류장을 바로 알린다.
+        // 본문은 그 위에서 끝나므로 넓은 화면에서도 내용을 가리지 않는다.
+        bottomNavigationBar: const ShuttleRidingBar(
+          compact: true,
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
         ),
         body: SingleChildScrollView(
           controller: _homeScrollController,

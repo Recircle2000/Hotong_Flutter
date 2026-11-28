@@ -4,9 +4,16 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:hsro/features/shuttle/models/shuttle_delay_models.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
+import 'package:hsro/features/shuttle/services/shuttle_delay_service.dart';
+import 'package:hsro/features/shuttle/utils/shuttle_delay_logic.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_delay_report_sheet.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_delay_widgets.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_quick_report.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_riding_bar.dart';
 import 'package:hsro/shared/widgets/ios_platform_fields.dart';
 import 'package:intl/intl.dart';
 import 'package:hsro/core/services/link_share_service.dart';
@@ -45,12 +52,38 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
   int _dateReloads = 0;
   bool _showSkeleton = false;
   Timer? _skeletonDelayTimer;
+  // 지연 제보 상태. 앱 시작 때 등록하지만 테스트처럼 없을 수도 있다.
+  final ShuttleDelayService? _delayService =
+      Get.isRegistered<ShuttleDelayService>()
+      ? Get.find<ShuttleDelayService>()
+      : null;
+  bool _delayPolling = false;
+  final List<Worker> _delayWorkers = <Worker>[];
+  final Map<int, Future<List<ScheduleStop>?>> _stopRequests =
+      <int, Future<List<ScheduleStop>?>>{};
+  // 카드에서 바로 제보를 보내는 중인 회차
+  final Set<int> _quickBusyIds = <int>{};
+  // "이 버스 타셨나요?"에 아니라고 답한 회차
+  final Set<int> _boardPromptDismissedIds = <int>{};
 
   @override
   void initState() {
     super.initState();
     _result = widget.initialResult;
     _displayDate = _result.date;
+    final delayService = _delayService;
+    if (delayService != null) {
+      void rebuild(_) {
+        if (mounted) setState(() {});
+      }
+
+      _delayWorkers
+        ..add(ever(delayService.delays, rebuild))
+        ..add(ever(delayService.enabled, rebuild))
+        ..add(ever(delayService.myReports, rebuild))
+        ..add(ever(delayService.ridingSession, rebuild));
+    }
+    _syncDelayPolling();
     _journeyScrollController = ScrollController(
       initialScrollOffset: _initialJourneyScrollOffset(),
     );
@@ -66,8 +99,228 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
   void dispose() {
     _clockTimer?.cancel();
     _skeletonDelayTimer?.cancel();
+    for (final worker in _delayWorkers) {
+      worker.dispose();
+    }
+    if (_delayPolling) _delayService?.stopPolling();
     _journeyScrollController.dispose();
     super.dispose();
+  }
+
+  // 오늘 여정을 볼 때만 지연 상태를 주기적으로 받는다.
+  void _syncDelayPolling() {
+    final shouldPoll = _delayService != null && _isToday(_result.date);
+    if (shouldPoll == _delayPolling) return;
+    _delayPolling = shouldPoll;
+    if (shouldPoll) {
+      _delayService.startPolling();
+    } else {
+      _delayService?.stopPolling();
+    }
+  }
+
+  /// 오늘이고 서버 스위치가 켜져 있을 때만 지연을 보여 준다.
+  bool get _isDelayActive =>
+      _delayService != null &&
+      _delayService.enabled.value &&
+      _isToday(_result.date);
+
+  ShuttleRunDelay? _delayFor(int scheduleId) =>
+      _isDelayActive ? _delayService!.delays[scheduleId] : null;
+
+  // 서버 시각으로 보정한 지금
+  DateTime _now() => _delayService?.now() ?? DateTime.now();
+
+  // 검색한 여정 기준으로 대기는 승차 정류장만, 탑승은 승차~하차 구간만 고르게 한다.
+  void _openDelayReport(ShuttleJourney journey, List<ScheduleStop> stops) {
+    HapticFeedback.lightImpact();
+    showShuttleDelayReportSheet(
+      context,
+      routeId: journey.routeId,
+      scheduleId: journey.scheduleId,
+      stops: stops,
+      scheduleLabel: _scheduleStartLabel,
+      stopRange: _stopRange(journey, stops),
+      runLabel: _runLabel(journey),
+      service: _delayService,
+    );
+  }
+
+  ShuttleReportStopRange? _stopRange(
+    ShuttleJourney journey,
+    List<ScheduleStop> stops,
+  ) {
+    final (originIndex, destinationIndex) = _journeyStopIndexes(journey, stops);
+    return originIndex >= 0 && destinationIndex > originIndex
+        ? (boarding: originIndex, alighting: destinationIndex)
+        : null;
+  }
+
+  /// "10:00 아캠→천캠"
+  String _runLabel(ShuttleJourney journey) {
+    final start =
+        _scheduleStartLabel(journey.scheduleId) ??
+        _shortTime(journey.originArrivalTime);
+    return '$start ${journey.routeName.replaceAll(RegExp(r'\s'), '')}';
+  }
+
+  /// 승차 정류장 예정 시각 + 확정 지연
+  DateTime? _boardingTime(ShuttleJourney journey) {
+    final scheduled = timeOnDate(journey.originArrivalTime, _now());
+    if (scheduled == null) return null;
+    final delay = displayedStopDelay(
+      _delayFor(journey.scheduleId),
+      journey.originStopOrder,
+    );
+    return scheduled.add(Duration(minutes: delay ?? 0));
+  }
+
+  bool _isRidingRun(ShuttleJourney journey) =>
+      _isDelayActive && _delayService!.isRiding(journey.scheduleId);
+
+  /// 카드에서 승차 정류장 바로 제보를 보여 줄 단계
+  BoardingReportPhase _boardingPhase(ShuttleJourney journey) {
+    if (!_isDelayActive || _isRidingRun(journey)) {
+      return BoardingReportPhase.none;
+    }
+    final boardingTime = _boardingTime(journey);
+    if (boardingTime == null) return BoardingReportPhase.none;
+    return boardingReportPhase(
+      boardingTime: boardingTime,
+      now: _now(),
+      routeId: journey.routeId,
+      scheduleId: journey.scheduleId,
+      boardingStopOrder: journey.originStopOrder,
+      run: _delayFor(journey.scheduleId),
+      myReports: _delayService!.myReports,
+    );
+  }
+
+  /// 예정 시각은 지났지만 승차 정류장에서 버스를 아직 확인하지 못한 회차
+  bool _isAwaiting(ShuttleJourney journey) =>
+      _boardingPhase(journey) == BoardingReportPhase.awaiting;
+
+  /// 방금 승차 정류장 도착을 알렸으니 "이 버스 타셨나요?"를 물을지.
+  /// 하차 정류장 도착 예상이 지나 운행 완료로 보이는 회차는 묻지 않는다.
+  bool _shouldAskBoarded(ShuttleJourney journey) =>
+      _isDelayActive &&
+      !_hasArrived(journey) &&
+      !_isRidingRun(journey) &&
+      !_boardPromptDismissedIds.contains(journey.scheduleId) &&
+      shouldAskBoarded(
+        now: _now(),
+        routeId: journey.routeId,
+        scheduleId: journey.scheduleId,
+        boardingStopOrder: journey.originStopOrder,
+        myReports: _delayService!.myReports,
+      );
+
+  /// 회차 정류장을 한 번만 받아 둔다. 펼치기와 카드 바로 제보가 같이 쓴다.
+  Future<List<ScheduleStop>?> _ensureStops(int scheduleId) {
+    final cached = _scheduleStopsCache[scheduleId];
+    if (cached != null) return Future.value(cached);
+    if (_noScheduleStopIds.contains(scheduleId)) return Future.value(null);
+    return _stopRequests[scheduleId] ??= _fetchStops(
+      scheduleId,
+    ).whenComplete(() => _stopRequests.remove(scheduleId));
+  }
+
+  Future<List<ScheduleStop>?> _fetchStops(int scheduleId) async {
+    if (mounted) setState(() => _loadingScheduleIds.add(scheduleId));
+    final stops = await _viewModel.fetchScheduleStopsForInline(scheduleId);
+    final found = stops == null || stops.isEmpty ? null : stops;
+    if (mounted) {
+      setState(() {
+        _loadingScheduleIds.remove(scheduleId);
+        if (found == null) {
+          _noScheduleStopIds.add(scheduleId);
+        } else {
+          _scheduleStopsCache[scheduleId] = found;
+        }
+      });
+    }
+    return found;
+  }
+
+  // 정류장 목록에서 이 여정의 승차 정류장을 찾는다. 못 찾으면 안내하고 null.
+  Future<(List<ScheduleStop>, int, int)?> _journeyStopsFor(
+    ShuttleJourney journey,
+  ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final stops = await _ensureStops(journey.scheduleId);
+    final (originIndex, destinationIndex) = stops == null
+        ? (-1, -1)
+        : _journeyStopIndexes(journey, stops);
+    if (stops == null || originIndex < 0) {
+      messenger?.showSnackBar(
+        const SnackBar(
+          content: Text('정류장 정보를 불러오지 못했어요. 잠시 후 다시 시도해주세요.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return null;
+    }
+    return (stops, originIndex, destinationIndex);
+  }
+
+  /// 카드에서 바로 승차 정류장 제보를 보낸다 (대기 모드).
+  Future<void> _quickReport(
+    ShuttleJourney journey,
+    ShuttleDelayReportType type,
+  ) async {
+    final service = _delayService;
+    final scheduleId = journey.scheduleId;
+    if (service == null || _quickBusyIds.contains(scheduleId)) return;
+    HapticFeedback.lightImpact();
+    setState(() => _quickBusyIds.add(scheduleId));
+    try {
+      final found = await _journeyStopsFor(journey);
+      if (found == null || !mounted) return;
+      final (stops, originIndex, _) = found;
+      await submitQuickShuttleReport(
+        context,
+        service: service,
+        routeId: journey.routeId,
+        scheduleId: scheduleId,
+        stop: stops[originIndex],
+        type: type,
+        mode: ShuttleDelayReportMode.waiting,
+        source: 'journey',
+        scheduleLabel: _scheduleStartLabel,
+      );
+    } finally {
+      if (mounted) setState(() => _quickBusyIds.remove(scheduleId));
+    }
+  }
+
+  /// "네, 타고 있어요" → 위에 탑승 중 바를 띄운다.
+  Future<void> _startRiding(ShuttleJourney journey) async {
+    final service = _delayService;
+    if (service == null) return;
+    HapticFeedback.lightImpact();
+    final found = await _journeyStopsFor(journey);
+    if (found == null || !mounted) return;
+    final (stops, originIndex, destinationIndex) = found;
+    service.startRiding(
+      routeId: journey.routeId,
+      scheduleId: journey.scheduleId,
+      stops: stops,
+      boardingIndex: originIndex,
+      alightingIndex: destinationIndex > originIndex ? destinationIndex : null,
+      label: _runLabel(journey),
+    );
+  }
+
+  // 회차는 기점 출발 시각으로 부른다. 정류장을 아직 안 받았으면 이 여정의 승차 시각을 쓴다.
+  String? _scheduleStartLabel(int scheduleId) {
+    final stops = _scheduleStopsCache[scheduleId];
+    if (stops != null && stops.isNotEmpty) {
+      return _shortTime(stops.first.arrivalTime);
+    }
+    final journey = _result.journeys.firstWhereOrNull(
+      (item) => item.scheduleId == scheduleId,
+    );
+    return journey == null ? null : _shortTime(journey.originArrivalTime);
   }
 
   @override
@@ -133,6 +386,8 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
       body: SafeArea(
         child: Column(
           children: [
+            // 타고 있는 회차가 있으면 맨 위에서 다음 정류장을 바로 알린다.
+            const ShuttleRidingBar(padding: EdgeInsets.fromLTRB(16, 8, 16, 0)),
             _buildJourneyHeader(context),
             Expanded(
               child: Stack(
@@ -430,40 +685,54 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     final departed = _hasDeparted(journey);
     // 출발 후 도착 정류장에 닿기 전까지는 운행 중, 닿은 뒤에는 운행 완료
     final arrived = _hasArrived(journey);
-    final running = departed && !arrived;
+    // 예정 시각이 지났어도 승차 정류장에서 버스를 확인하기 전이면 아직 탈 수 있는 회차로 둔다.
+    final awaiting = !arrived && _isAwaiting(journey);
+    final riding = _isRidingRun(journey);
+    final running = departed && !arrived && !awaiting && !riding;
     final isNext = journey.scheduleId == nextScheduleId;
     final isExpanded = _expandedScheduleId == journey.scheduleId;
     final hintColor = Theme.of(context).hintColor;
+    final delay = _delayFor(journey.scheduleId);
+    // 뒤 정류장의 "아직 안 왔어요"는 내 승차 정류장 얘기가 아니라 세지 않는다.
+    final delayBadge = shuttleDelayBadgeContent(
+      delay,
+      boardingStopOrder: journey.originStopOrder,
+    );
+    final quickReport = _buildQuickReport(journey);
+    // 운행 중인 셔틀은 탈 수 없지만 아직 달리고 있어 조금만 흐리게 둔다.
+    // 지연 안내와 제보 버튼은 흐리게 하지 않는다.
+    final dimOpacity = riding
+        ? 1.0
+        : arrived
+        ? 0.45
+        : running
+        ? 0.7
+        : 1.0;
     final cardKey = _journeyCardKeys.putIfAbsent(
       journey.scheduleId,
       GlobalKey.new,
     );
     return KeyedSubtree(
       key: cardKey,
-      child: Opacity(
-        // 운행 중인 셔틀은 탈 수 없지만 아직 달리고 있어 조금만 흐리게 둔다
-        opacity: arrived
-            ? 0.45
-            : running
-            ? 0.7
-            : 1,
-        child: AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              borderRadius: BorderRadius.circular(16),
-              border: isNext
-                  ? Border.all(color: _shuttleColor.withValues(alpha: 0.35))
-                  : null,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Semantics(
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(
+            color: Theme.of(context).cardColor,
+            borderRadius: BorderRadius.circular(16),
+            border: isNext
+                ? Border.all(color: _shuttleColor.withValues(alpha: 0.35))
+                : null,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Opacity(
+                opacity: dimOpacity,
+                child: Semantics(
                   button: true,
                   expanded: isExpanded,
                   label:
@@ -475,7 +744,10 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                       '${journey.durationMinutes}분 소요'
                       '${isNext ? ', 다음 셔틀' : ''}'
                       '${running ? ', 운행 중' : ''}'
-                      '${arrived ? ', 운행 완료' : ''}',
+                      '${awaiting ? ', 도착 확인 전' : ''}'
+                      '${riding ? ', 탑승 중' : ''}'
+                      '${arrived ? ', 운행 완료' : ''}'
+                      '${delayBadge == null ? '' : ', ${delayBadge.label}'}',
                   excludeSemantics: true,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -498,7 +770,7 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                                       Flexible(
                                         child: _buildRouteBadge(journey),
                                       ),
-                                      if (isNext)
+                                      if (isNext && !riding)
                                         _buildStatusChip(
                                           '다음 셔틀',
                                           // 다크 모드에서는 셔틀 색이 어두워 밝은 빨강을 쓴다.
@@ -517,8 +789,39 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                                               ? Colors.blueGrey.shade200
                                               : Colors.blueGrey.shade600,
                                         ),
+                                      // 예정은 지났지만 승차 정류장 도착을 아무도 확인하지 않음
+                                      if (awaiting)
+                                        _buildStatusChip(
+                                          '도착 확인 전',
+                                          Theme.of(context).brightness ==
+                                                  Brightness.dark
+                                              ? Colors.amber.shade300
+                                              : Colors.orange.shade800,
+                                        ),
+                                      if (riding)
+                                        _buildStatusChip(
+                                          '탑승 중',
+                                          Theme.of(context).brightness ==
+                                                  Brightness.dark
+                                              ? Colors.redAccent
+                                              : _shuttleColor,
+                                        ),
                                       if (arrived)
                                         _buildStatusChip('운행 완료', Colors.grey),
+                                      if (delayBadge != null)
+                                        Flexible(
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 8,
+                                            ),
+                                            child: ShuttleDelayBadge(
+                                              run: delay,
+                                              finished: arrived,
+                                              boardingStopOrder:
+                                                  journey.originStopOrder,
+                                            ),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -539,6 +842,8 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                                   context,
                                   time: journey.originArrivalTime,
                                   stationName: _result.originStationName,
+                                  run: delay,
+                                  stopOrder: journey.originStopOrder,
                                 ),
                                 SizedBox(
                                   width: 30,
@@ -555,6 +860,8 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                                   context,
                                   time: journey.destinationArrivalTime,
                                   stationName: _result.destinationStationName,
+                                  run: delay,
+                                  stopOrder: journey.destinationStopOrder,
                                 ),
                                 const SizedBox(width: 8),
                                 SizedBox(
@@ -581,9 +888,15 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                     ),
                   ),
                 ),
-                if (isExpanded) _buildExpandedSchedule(context, journey),
-              ],
-            ),
+              ),
+              ?quickReport,
+              if (isExpanded)
+                _buildExpandedSchedule(
+                  context,
+                  journey,
+                  dimOpacity: dimOpacity,
+                ),
+            ],
           ),
         ),
       ),
@@ -631,6 +944,8 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     BuildContext context, {
     required String time,
     required String stationName,
+    ShuttleRunDelay? run,
+    int? stopOrder,
   }) {
     const timeStyle = TextStyle(
       fontSize: 26,
@@ -638,7 +953,20 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
       fontWeight: FontWeight.w600,
       fontFeatures: [FontFeature.tabularFigures()],
     );
-    final formattedTime = _shortTime(time);
+    final hintColor = Theme.of(context).hintColor;
+    final delayed = stopOrder == null
+        ? null
+        : shuttleDelayedTimeContent(
+            scheduledTime: time,
+            stopOrder: stopOrder,
+            run: run,
+            compact: true,
+          );
+    // 확정 지연이면 큰 시각을 예상 시각(빨강)으로 바꾸고, 원래 시각은 아래 줄에 취소선으로 둔다.
+    final adjusted = delayed?.adjusted;
+    // 결행·만차 직행 확정이면 시각에 취소선을 긋고 아래 줄에 사유를 쓴다.
+    final struck = adjusted == null && (delayed?.strike ?? false);
+    final formattedTime = adjusted ?? _shortTime(time);
     // 정류장 이름이 길어도 시각 폭을 넘지 않도록 시각 너비에 맞춘다.
     final timePainter = TextPainter(
       text: TextSpan(text: formattedTime, style: timeStyle),
@@ -646,27 +974,100 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
     )..layout();
-    final timeWidth = timePainter.width.ceilToDouble() + 1;
+    var timeWidth = timePainter.width.ceilToDouble() + 1;
     timePainter.dispose();
+    // 지연이면 아래 줄에 원래 시각이 붙어 길어지므로, 정류장 이름이 잘리지 않게 조금 넓힌다.
+    if (adjusted != null) {
+      final subPainter = TextPainter(
+        text: TextSpan(
+          text: '${_shortTime(time)} $stationName',
+          style: DefaultTextStyle.of(
+            context,
+          ).style.merge(const TextStyle(fontSize: 13)),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final subWidth = subPainter.width.ceilToDouble() + 2;
+      subPainter.dispose();
+      if (subWidth > timeWidth) {
+        timeWidth = subWidth < timeWidth + 64 ? subWidth : timeWidth + 64;
+      }
+    }
 
-    return SizedBox(
-      width: timeWidth,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(formattedTime, maxLines: 1, softWrap: false, style: timeStyle),
-          Text(
-            stationName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: Theme.of(context).hintColor, fontSize: 13),
-          ),
-        ],
+    final red = shuttleDelayRed(context);
+    final subStyle = TextStyle(color: hintColor, fontSize: 13);
+    final Widget subLine;
+    if (adjusted != null) {
+      subLine = Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: _shortTime(time),
+              style: const TextStyle(decoration: TextDecoration.lineThrough),
+            ),
+            TextSpan(text: ' $stationName'),
+          ],
+        ),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: subStyle,
+      );
+    } else if (struck && delayed?.note != null) {
+      subLine = Text(
+        delayed!.note!,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: subStyle.copyWith(
+          color: delayed.noteEmphasized ? red : hintColor,
+          fontWeight: FontWeight.w600,
+        ),
+      );
+    } else {
+      subLine = Text(
+        stationName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: subStyle,
+      );
+    }
+
+    return Semantics(
+      label: '${delayed?.semanticsLabel ?? formattedTime}, $stationName',
+      excludeSemantics: true,
+      child: SizedBox(
+        width: timeWidth,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              formattedTime,
+              maxLines: 1,
+              softWrap: false,
+              style: adjusted != null
+                  ? timeStyle.copyWith(color: red)
+                  : struck
+                  ? timeStyle.copyWith(
+                      color: hintColor,
+                      decoration: TextDecoration.lineThrough,
+                      decorationColor: hintColor,
+                    )
+                  : timeStyle,
+            ),
+            subLine,
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildExpandedSchedule(BuildContext context, ShuttleJourney journey) {
+  // [dimOpacity]는 운행 중·완료 회차의 정류장 목록에만 적용한다. 지연 안내와 제보 버튼은 또렷하게 둔다.
+  Widget _buildExpandedSchedule(
+    BuildContext context,
+    ShuttleJourney journey, {
+    double dimOpacity = 1,
+  }) {
     final isLoading = _loadingScheduleIds.contains(journey.scheduleId);
     final stops = _scheduleStopsCache[journey.scheduleId];
     final hasNoStops = _noScheduleStopIds.contains(journey.scheduleId);
@@ -696,17 +1097,48 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
         journey,
         stops,
       );
+      final delay = _delayFor(journey.scheduleId);
+      final canReport =
+          _isDelayActive && isReportWindowOpen(stops, _now(), run: delay);
+      final hasCaption = shuttleDelayCaptionLines(
+        delay,
+        stops: stops,
+        boardingStopOrder: journey.originStopOrder,
+      ).isNotEmpty;
       body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (var index = 0; index < stops.length; index++)
-            _buildScheduleStopRow(
-              context,
-              stops[index],
-              index: index,
-              lastIndex: stops.length - 1,
-              originIndex: originIndex,
-              destinationIndex: destinationIndex,
+          if (hasCaption)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: ShuttleDelayCaption(
+                run: delay,
+                stops: stops,
+                boardingStopOrder: journey.originStopOrder,
+              ),
             ),
+          if (canReport)
+            Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 4),
+              child: _buildDelayReportButton(journey, stops),
+            ),
+          Opacity(
+            opacity: dimOpacity,
+            child: Column(
+              children: [
+                for (var index = 0; index < stops.length; index++)
+                  _buildScheduleStopRow(
+                    context,
+                    stops[index],
+                    index: index,
+                    lastIndex: stops.length - 1,
+                    originIndex: originIndex,
+                    destinationIndex: destinationIndex,
+                    run: delay,
+                  ),
+              ],
+            ),
+          ),
         ],
       );
     }
@@ -766,6 +1198,7 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     required int lastIndex,
     required int originIndex,
     required int destinationIndex,
+    ShuttleRunDelay? run,
   }) {
     final isOrigin = index == originIndex;
     final isDestination = index == destinationIndex;
@@ -786,7 +1219,11 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
               ? _shuttleColor
               : mutedLine);
     final stationId = stop.stationId;
-    final time = _shortTime(stop.arrivalTime);
+    final timeContent = shuttleDelayedTimeContent(
+      scheduledTime: stop.arrivalTime,
+      stopOrder: stop.stopOrder,
+      run: run,
+    );
     final (stopName, direction) = _splitStopName(stop.stationName);
     final role = isOrigin
         ? '승차'
@@ -802,7 +1239,9 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
       label:
           '$stopName${direction == null ? '' : ' $direction'}'
           '${role == null ? '' : ', $role'}, '
-          '${_spokenTime(stop.arrivalTime)}',
+          '${_spokenTime(stop.arrivalTime)}'
+          '${timeContent.adjusted == null ? '' : ', 예상 ${_spokenTime(timeContent.adjusted!)}'}'
+          '${timeContent.note == null ? '' : ', ${timeContent.note}'}',
       excludeSemantics: true,
       child: InkWell(
         borderRadius: BorderRadius.circular(8),
@@ -901,17 +1340,25 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                time,
-                style: TextStyle(
-                  fontSize: isJourneyStop ? 16 : 15,
-                  fontWeight: isJourneyStop ? FontWeight.w600 : FontWeight.w500,
-                  color: isJourneyStop
-                      ? (Theme.of(context).brightness == Brightness.dark
-                            ? Colors.redAccent
-                            : _shuttleColor)
-                      : hintColor,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              // 확정 지연이면 원래 시각 취소선 + 예상 시각
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 160),
+                child: ShuttleDelayedTime(
+                  scheduledTime: stop.arrivalTime,
+                  stopOrder: stop.stopOrder,
+                  run: run,
+                  style: TextStyle(
+                    fontSize: isJourneyStop ? 16 : 15,
+                    fontWeight: isJourneyStop
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    color: isJourneyStop
+                        ? (Theme.of(context).brightness == Brightness.dark
+                              ? Colors.redAccent
+                              : _shuttleColor)
+                        : hintColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
               SizedBox(
@@ -984,22 +1431,11 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     setState(() => _expandedScheduleId = scheduleId);
     _ensureExpandedCardVisible(scheduleId);
     if (_scheduleStopsCache.containsKey(scheduleId) ||
-        _noScheduleStopIds.contains(scheduleId) ||
-        _loadingScheduleIds.contains(scheduleId)) {
+        _noScheduleStopIds.contains(scheduleId)) {
       return;
     }
-
-    setState(() => _loadingScheduleIds.add(scheduleId));
-    final stops = await _viewModel.fetchScheduleStopsForInline(scheduleId);
+    await _ensureStops(scheduleId);
     if (!mounted) return;
-    setState(() {
-      _loadingScheduleIds.remove(scheduleId);
-      if (stops == null || stops.isEmpty) {
-        _noScheduleStopIds.add(scheduleId);
-      } else {
-        _scheduleStopsCache[scheduleId] = stops;
-      }
-    });
     _ensureExpandedCardVisible(scheduleId);
   }
 
@@ -1015,6 +1451,159 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
         alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
       );
     });
+  }
+
+  // 펼친 회차의 제보 버튼. 손가락으로 누르기 쉽게 44pt 높이로 둔다.
+  Widget _buildDelayReportButton(
+    ShuttleJourney journey,
+    List<ScheduleStop> stops,
+  ) {
+    final color = shuttleDelayRed(context);
+    return SizedBox(
+      height: 44,
+      child: OutlinedButton.icon(
+        key: const ValueKey('shuttle-delay-report-button'),
+        onPressed: () => _openDelayReport(journey, stops),
+        icon: Icon(Icons.campaign_outlined, size: 18, color: color),
+        label: const Text('이 회차 지연 제보하기'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: color,
+          side: BorderSide(color: color.withValues(alpha: 0.5)),
+          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 카드 아래 바로 제보 영역. 승차 정류장 기준으로 지금 필요한 버튼만 보여 준다.
+  ///
+  /// - 방금 승차 정류장 도착을 알렸으면: "이 버스 타셨나요?" → 탑승 중 바
+  /// - 승차 예정 5분 전 ~ 예정 시각: "방금 왔어요"
+  /// - 예정 시각이 지났지만 도착 확인 전: "방금 왔어요" + "아직 안 왔어요"
+  Widget? _buildQuickReport(ShuttleJourney journey) {
+    if (!_isDelayActive) return null;
+    final scheduleId = journey.scheduleId;
+    final busy = _quickBusyIds.contains(scheduleId);
+
+    if (_shouldAskBoarded(journey)) {
+      return _buildQuickShell(
+        key: ValueKey('journey-board-prompt-$scheduleId'),
+        message: '이 버스 타셨나요? 타고 가면서 지나는 정류장을 한 번에 알려줄 수 있어요',
+        buttons: [
+          Expanded(
+            child: ShuttleQuickReportButton(
+              key: const ValueKey('journey-board-yes'),
+              label: '네, 타고 있어요',
+              primary: true,
+              onPressed: () => _startRiding(journey),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ShuttleQuickReportButton(
+            key: const ValueKey('journey-board-no'),
+            label: '아니요',
+            onPressed: () =>
+                setState(() => _boardPromptDismissedIds.add(scheduleId)),
+          ),
+        ],
+      );
+    }
+
+    final phase = _boardingPhase(journey);
+    if (phase == BoardingReportPhase.none) return null;
+
+    // 버튼을 누르자마자 보낼 수 있게 정류장을 미리 받아 둔다.
+    if (!_scheduleStopsCache.containsKey(scheduleId) &&
+        !_noScheduleStopIds.contains(scheduleId) &&
+        !_stopRequests.containsKey(scheduleId)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_ensureStops(scheduleId));
+      });
+    }
+
+    final stops = _scheduleStopsCache[scheduleId];
+    final isRouteOrigin =
+        stops != null &&
+        stops.isNotEmpty &&
+        stops.first.stopOrder == journey.originStopOrder;
+    final arrivedLabel = isRouteOrigin ? '방금 출발했어요' : '방금 왔어요';
+    final stationName = _result.originStationName;
+
+    final notYetButton = () {
+      if (phase != BoardingReportPhase.awaiting) return null;
+      final (originIndex, _) = stops == null
+          ? (-1, -1)
+          : _journeyStopIndexes(journey, stops);
+      final stationId = originIndex >= 0 ? stops![originIndex].stationId : null;
+      final recent = stationId == null
+          ? null
+          : recentRepeatReport(
+              myReports: _delayService!.myReports,
+              routeId: journey.routeId,
+              stationId: stationId,
+              type: ShuttleDelayReportType.notYet,
+              now: _now(),
+            );
+      return ShuttleQuickReportButton(
+        key: const ValueKey('journey-quick-not-yet'),
+        label: recent == null
+            ? (isRouteOrigin ? '아직 출발 안 했어요' : '아직 안 왔어요')
+            : '제보함 ${formatClock(recent.reportedAt)}',
+        onPressed: busy || recent != null
+            ? null
+            : () => _quickReport(journey, ShuttleDelayReportType.notYet),
+      );
+    }();
+
+    return _buildQuickShell(
+      key: ValueKey('journey-quick-report-$scheduleId'),
+      message: phase == BoardingReportPhase.awaiting
+          ? '$stationName에 버스가 왔나요? 지금 상황을 알려주세요'
+          : '$stationName에 버스가 오면 알려주세요',
+      buttons: [
+        Expanded(
+          child: ShuttleQuickReportButton(
+            key: const ValueKey('journey-quick-arrived'),
+            label: arrivedLabel,
+            primary: true,
+            loading: busy,
+            onPressed: busy
+                ? null
+                : () => _quickReport(journey, ShuttleDelayReportType.arrived),
+          ),
+        ),
+        if (notYetButton != null) ...[
+          const SizedBox(width: 8),
+          Expanded(child: notYetButton),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildQuickShell({
+    required Key key,
+    required String message,
+    required List<Widget> buttons,
+  }) {
+    final hintColor = Theme.of(context).hintColor;
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.fromLTRB(16, 0, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            message,
+            style: TextStyle(fontSize: 13, color: hintColor, height: 1.35),
+          ),
+          const SizedBox(height: 8),
+          Row(children: buttons),
+        ],
+      ),
+    );
   }
 
   Widget _buildStatusChip(String label, Color color) {
@@ -1081,9 +1670,13 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     );
   }
 
+  // 결행(확정·의심) 회차는 다음 셔틀로 고르지 않는다.
   ShuttleJourney? _nextJourney() {
     if (!_isToday(_result.date)) return null;
     for (final journey in _result.journeys) {
+      if (_delayFor(journey.scheduleId)?.isCancelledOrSuspected ?? false) {
+        continue;
+      }
       if (!_hasDeparted(journey)) return journey;
     }
     return null;
@@ -1096,8 +1689,9 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
 
   int _nextJourneyIndex() {
     if (!_isToday(_result.date)) return 0;
+    // 도착 확인 전인 회차가 있으면 그 카드부터 보여 준다.
     final index = _result.journeys.indexWhere(
-      (journey) => !_hasDeparted(journey),
+      (journey) => !_hasDeparted(journey) || _isAwaiting(journey),
     );
     return index < 0 ? 0 : index;
   }
@@ -1121,17 +1715,28 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     });
   }
 
-  bool _hasDeparted(ShuttleJourney journey) =>
-      _hasPassed(journey.originArrivalTime);
+  // 확정 지연(3분 이상)이 있으면 그만큼 늦춘 시각으로 판단한다.
+  bool _hasDeparted(ShuttleJourney journey) => _hasPassed(
+    journey.originArrivalTime,
+    delayMinutes: displayedStopDelay(
+      _delayFor(journey.scheduleId),
+      journey.originStopOrder,
+    ),
+  );
 
   // 도착 정류장 도착 시각이 지났는지 (운행 완료)
-  bool _hasArrived(ShuttleJourney journey) =>
-      _hasPassed(journey.destinationArrivalTime);
+  bool _hasArrived(ShuttleJourney journey) => _hasPassed(
+    journey.destinationArrivalTime,
+    delayMinutes: displayedStopDelay(
+      _delayFor(journey.scheduleId),
+      journey.destinationStopOrder,
+    ),
+  );
 
-  // 오늘 날짜에서 "HH:mm[:ss]" 시각이 지났는지
-  bool _hasPassed(String time) {
+  // 오늘 날짜에서 "HH:mm[:ss]" 시각(+지연)이 지났는지
+  bool _hasPassed(String time, {int? delayMinutes}) {
     if (!_isToday(_result.date)) return false;
-    final now = DateTime.now();
+    final now = _now();
     final parts = time.split(':');
     final at = DateTime(
       now.year,
@@ -1140,7 +1745,7 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
       int.parse(parts[0]),
       int.parse(parts[1]),
       parts.length > 2 ? int.parse(parts[2].split('.').first) : 0,
-    );
+    ).add(Duration(minutes: delayMinutes ?? 0));
     return !at.isAfter(now);
   }
 
@@ -1188,10 +1793,16 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
         if (mounted && _dateReloads > 0) setState(() => _showSkeleton = true);
       });
     }
+    // 당겨서 새로고침하면 지연 상태도 함께 받는다.
+    final delayRefresh = _isToday(_displayDate)
+        ? _delayService?.refresh()
+        : null;
     try {
       final result = await _viewModel.searchJourneys();
+      await delayRefresh;
       if (result != null && mounted) {
         setState(() => _result = result);
+        _syncDelayPolling();
         _scrollToNextJourney();
       }
     } finally {

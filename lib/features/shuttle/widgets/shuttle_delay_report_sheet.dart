@@ -1,4 +1,4 @@
-// 셔틀 지연 제보 바텀시트 (펼친 시간표, 회차 상세에서 연다)
+// 셔틀 지연 제보 바텀시트 (펼친 시간표, 회차 상세, 셔틀버스 찾기 결과에서 연다)
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -16,12 +16,17 @@ import 'package:hsro/shared/widgets/scale_button.dart';
 typedef ShuttleScheduleLabel = String? Function(int scheduleId);
 
 /// 열어 둔 회차의 정류장으로 제보 시트를 띄운다.
+///
+/// [stopRange]를 주면(여정 화면) 대기는 승차 정류장만, 탑승은 승차~하차 구간만 고를 수 있다.
 Future<void> showShuttleDelayReportSheet(
   BuildContext context, {
   required int routeId,
   required int scheduleId,
   required List<ScheduleStop> stops,
   ShuttleScheduleLabel? scheduleLabel,
+  ShuttleReportStopRange? stopRange,
+  String? runLabel,
+  ShuttleDelayReportMode? initialMode,
   ShuttleDelayService? service,
   ShuttleReportLocationChecker? locationChecker,
 }) {
@@ -37,6 +42,9 @@ Future<void> showShuttleDelayReportSheet(
       scheduleId: scheduleId,
       stops: stops,
       scheduleLabel: scheduleLabel,
+      stopRange: stopRange,
+      runLabel: runLabel,
+      initialMode: initialMode,
       service: delayService,
       locationChecker: locationChecker ?? ShuttleReportLocationChecker(),
     ),
@@ -72,6 +80,9 @@ class ShuttleDelayReportSheet extends StatefulWidget {
     required this.service,
     required this.locationChecker,
     this.scheduleLabel,
+    this.stopRange,
+    this.runLabel,
+    this.initialMode,
   });
 
   final int routeId;
@@ -80,6 +91,15 @@ class ShuttleDelayReportSheet extends StatefulWidget {
   final ShuttleDelayService service;
   final ShuttleReportLocationChecker locationChecker;
   final ShuttleScheduleLabel? scheduleLabel;
+
+  /// 여정의 승차·하차 위치. 없으면 모든 정류장을 고를 수 있다.
+  final ShuttleReportStopRange? stopRange;
+
+  /// "10:00 아캠→천캠" 같은 회차 이름. 시트 머리와 탑승 중 표시에 쓴다.
+  final String? runLabel;
+
+  /// 처음 고를 모드. 없으면 내 제보 기록으로 추론한다.
+  final ShuttleDelayReportMode? initialMode;
 
   @override
   State<ShuttleDelayReportSheet> createState() =>
@@ -94,6 +114,8 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
   String? _error;
   ShuttleReportLocationResult? _locationFailure;
   bool _suggestRiding = false;
+  // 사용자가 모드나 정류장을 직접 고르면 기록을 다시 읽어도 바꾸지 않는다.
+  bool _touched = false;
 
   ShuttleDelayService get _service => widget.service;
   List<ScheduleStop> get _stops => widget.stops;
@@ -103,26 +125,113 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
   @override
   void initState() {
     super.initState();
+    _mode = _initialMode();
     _selectedIndex = _defaultIndex(_mode);
     unawaited(
       _service.loadMyReports().then((_) {
-        if (mounted) setState(() => _selectedIndex = _defaultIndex(_mode));
+        if (!mounted || _touched) return;
+        setState(() {
+          _mode = _initialMode();
+          _selectedIndex = _defaultIndex(_mode);
+        });
       }),
     );
   }
 
-  int _defaultIndex(ShuttleDelayReportMode mode) => defaultReportStopIndex(
-    stops: _stops,
-    mode: mode,
-    now: _service.now(),
-    myReports: _service.myReports,
-    scheduleId: widget.scheduleId,
-    routeId: widget.routeId,
+  ShuttleDelayReportMode _initialMode() {
+    final explicit = widget.initialMode;
+    if (explicit != null) return explicit;
+    final range = widget.stopRange;
+    final validRange =
+        range != null && range.boarding >= 0 && range.boarding < _stops.length;
+    return inferReportMode(
+      now: _service.now(),
+      routeId: widget.routeId,
+      scheduleId: widget.scheduleId,
+      myReports: _service.myReports,
+      boardingStopOrder: validRange ? _stops[range.boarding].stopOrder : null,
+      ridingThisRun: _service.isRiding(widget.scheduleId),
+    );
+  }
+
+  String _short(String time) => time.length > 5 ? time.substring(0, 5) : time;
+
+  /// 탑승 중 표시에 쓸 회차 이름
+  String? get _sessionLabel {
+    if (widget.runLabel != null) return widget.runLabel;
+    final start = widget.scheduleLabel?.call(widget.scheduleId);
+    return start == null ? null : '$start 출발 회차';
+  }
+
+  /// 시트 머리의 "10:00 아캠→천캠 · 아산캠퍼스 → 천안캠퍼스"
+  String? get _contextLine {
+    final parts = <String>[?_sessionLabel];
+    final range = widget.stopRange;
+    if (range != null &&
+        range.boarding >= 0 &&
+        range.alighting < _stops.length &&
+        range.alighting > range.boarding) {
+      parts.add(
+        '${_shortName(_stops[range.boarding].stationName)} → '
+        '${_shortName(_stops[range.alighting].stationName)}',
+      );
+    }
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  // 탑승 모드로 도착을 알렸거나 탑승을 이어 가면 "탑승 중" 표시를 켠다.
+  void _startRidingFrom(int boardingIndex) {
+    _service.startRiding(
+      routeId: widget.routeId,
+      scheduleId: widget.scheduleId,
+      stops: _stops,
+      boardingIndex: widget.stopRange?.boarding ?? boardingIndex,
+      alightingIndex: widget.stopRange?.alighting,
+      label: _sessionLabel,
+    );
+  }
+
+  // 하차 정류장까지 알렸으면 "탑승 중" 표시를 끝낸다.
+  void _endRidingIfArrived() {
+    final session = _service.ridingSession.value;
+    if (session == null || session.scheduleId != widget.scheduleId) return;
+    final next = ridingNextStopIndex(
+      stops: session.stops,
+      boardingIndex: session.boardingIndex,
+      alightingIndex: session.alightingIndex,
+      routeId: session.routeId,
+      scheduleId: session.scheduleId,
+      myReports: _service.myReports,
+      since: session.startedAt,
+    );
+    if (next == null) _service.endRiding();
+  }
+
+  List<int> _selectableFor(ShuttleDelayReportMode mode) =>
+      selectableReportStopIndexes(
+        stopCount: _stops.length,
+        mode: mode,
+        range: widget.stopRange,
+      );
+
+  List<int> get _selectable => _selectableFor(_mode);
+
+  int _defaultIndex(ShuttleDelayReportMode mode) => clampToSelectableIndex(
+    defaultReportStopIndex(
+      stops: _stops,
+      mode: mode,
+      now: _service.now(),
+      myReports: _service.myReports,
+      scheduleId: widget.scheduleId,
+      routeId: widget.routeId,
+    ),
+    _selectableFor(mode),
   );
 
   void _setMode(ShuttleDelayReportMode mode) {
     if (_busy || mode == _mode) return;
     setState(() {
+      _touched = true;
       _mode = mode;
       _selectedIndex = _defaultIndex(mode);
       _suggestRiding = false;
@@ -141,11 +250,6 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
     final stop = _selected;
     final stationId = stop.stationId;
     if (stationId == null) return;
-    // 직행 예고는 출발한(바로 앞) 정류장 근처에서 확인한다.
-    final checkStationId = type == ShuttleDelayReportType.passedBy
-        ? _stops[_selectedIndex - 1].stationId
-        : stationId;
-    if (checkStationId == null) return;
 
     final mode = _mode;
     setState(() {
@@ -156,7 +260,7 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
 
     final location = await widget.locationChecker.check(
       context,
-      stationId: checkStationId,
+      stationId: stationId,
       mode: mode,
     );
     if (!mounted) return;
@@ -172,6 +276,7 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
       return;
     }
 
+    final reportedIndex = _selectedIndex;
     try {
       final result = await _service.submit(
         routeId: widget.routeId,
@@ -181,6 +286,11 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
         mode: mode,
         hintScheduleId: widget.scheduleId,
       );
+      if (type == ShuttleDelayReportType.arrived &&
+          mode == ShuttleDelayReportMode.riding) {
+        _startRidingFrom(reportedIndex);
+        _endRidingIfArrived();
+      }
       if (!mounted) return;
       setState(() {
         _message = shuttleDelayResultMessage(
@@ -191,7 +301,9 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
         );
         if (type == ShuttleDelayReportType.arrived) {
           if (mode == ShuttleDelayReportMode.waiting) {
-            _suggestRiding = _selectedIndex < _stops.length - 1;
+            final ridable = _selectableFor(ShuttleDelayReportMode.riding);
+            _suggestRiding =
+                ridable.isNotEmpty && _selectedIndex < ridable.last;
           } else {
             // 탑승 중이면 다음 정류장으로 넘겨 둔다.
             _selectedIndex = _defaultIndex(mode);
@@ -210,7 +322,9 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
   }
 
   void _continueRiding() {
+    _startRidingFrom(_selectedIndex);
     setState(() {
+      _touched = true;
       _mode = ShuttleDelayReportMode.riding;
       _selectedIndex = _defaultIndex(ShuttleDelayReportMode.riding);
       _suggestRiding = false;
@@ -266,6 +380,16 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
               fontWeight: FontWeight.bold,
             ),
           ),
+          if (_contextLine != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _contextLine!,
+              key: const ValueKey('delay-sheet-context'),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
           const SizedBox(height: 6),
           Text(
             '지금 본 것만 알려주세요. 위치는 정류장 근처인지 확인하는 데만 쓰고 보내지 않아요.',
@@ -298,10 +422,16 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
             child: Obx(() {
               // 내 제보 기록이 바뀌면 체크 표시를 다시 그린다.
               _service.myReports.length;
+              final selectable = _selectable;
+              // 고를 정류장이 하나면(여정 화면의 대기) 목록 대신 한 줄로 보여 준다.
+              if (selectable.length == 1) {
+                return _buildFixedStop(selectable.first);
+              }
               return ListView.builder(
                 shrinkWrap: true,
-                itemCount: _stops.length,
-                itemBuilder: (context, index) => _buildStopTile(index),
+                itemCount: selectable.length,
+                itemBuilder: (context, index) =>
+                    _buildStopTile(selectable[index]),
               );
             }),
           ),
@@ -326,6 +456,51 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
     );
   }
 
+  Widget _buildFixedStop(int index) {
+    final theme = Theme.of(context);
+    final stop = _stops[index];
+    final reportedAt = _reportedAt(stop);
+    return Container(
+      key: ValueKey('delay-fixed-stop-${stop.stopOrder}'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      decoration: BoxDecoration(
+        color: shuttleDelayRed(context).withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.place_rounded, size: 18, color: shuttleDelayRed(context)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _mode == ShuttleDelayReportMode.waiting
+                  ? '${_shortName(stop.stationName)}에서 기다리는 중'
+                  : _shortName(stop.stationName),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (reportedAt != null) ...[
+            Text(
+              '제보함 ${formatClock(reportedAt)}',
+              style: TextStyle(fontSize: 11, color: theme.hintColor),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Text(
+            _short(stop.arrivalTime),
+            style: TextStyle(
+              fontSize: 13,
+              color: theme.hintColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStopTile(int index) {
     final theme = Theme.of(context);
     final stop = _stops[index];
@@ -338,6 +513,7 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
       onTap: _busy || stop.stationId == null
           ? null
           : () => setState(() {
+              _touched = true;
               _selectedIndex = index;
               _suggestRiding = false;
               _clearFeedback();
@@ -397,6 +573,8 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
     if (_stops.isEmpty) return const [];
     final stop = _selected;
     final isOrigin = _selectedIndex == 0;
+    // 종점은 지나칠 수도, 건너뛸 수도 없다.
+    final isTerminal = _stops.length > 1 && _selectedIndex == _stops.length - 1;
     final now = _service.now();
     final hasStation = stop.stationId != null;
     final notYet = notYetButtonState(
@@ -407,7 +585,7 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
     final notYetLabel = switch (notYet) {
       NotYetButtonState.alreadyReported =>
         '제보함 ${formatClock(_recent(ShuttleDelayReportType.notYet, stop)!.reportedAt)}',
-      _ => _mode == ShuttleDelayReportMode.riding ? '아직 출발 안 했어요' : '아직 안 왔어요',
+      _ => isOrigin ? '아직 출발 안 했어요' : '아직 안 왔어요',
     };
 
     final actions = <Widget>[];
@@ -433,44 +611,25 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
         ),
       );
     } else {
+      // 버스 안에서는 지난 정류장만 받는다. "아직 출발 안 했어요"는 운행 중인 회차를
+      // 결행 의심으로 세게 만들고, 직행은 탑승 중 바의 "안 섰어요"로 받는다.
+      final String label;
+      if (isOrigin) {
+        label = '방금 출발했어요';
+      } else if (isTerminal) {
+        label = '방금 도착했어요';
+      } else {
+        label = '방금 지났어요';
+      }
       actions.add(
         _actionButton(
           key: 'delay-passed',
-          label: '방금 지났어요',
+          label: label,
           type: ShuttleDelayReportType.arrived,
           primary: true,
           enabled: hasStation,
         ),
       );
-      if (isOrigin) {
-        actions.add(
-          _actionButton(
-            key: 'delay-not-departed',
-            label: notYetLabel,
-            type: ShuttleDelayReportType.notYet,
-            enabled: hasStation && notYet == NotYetButtonState.enabled,
-            helper: notYet == NotYetButtonState.beforeSchedule
-                ? '출발 시각이 지나면 누를 수 있어요'
-                : null,
-          ),
-        );
-      } else {
-        final recentSkip = _recent(ShuttleDelayReportType.passedBy, stop);
-        actions.add(
-          _actionButton(
-            key: 'delay-skip',
-            label: recentSkip == null
-                ? '다음 정류장 안 서요'
-                : '제보함 ${formatClock(recentSkip.reportedAt)}',
-            type: ShuttleDelayReportType.passedBy,
-            enabled:
-                hasStation &&
-                recentSkip == null &&
-                _stops[_selectedIndex - 1].stationId != null,
-            helper: '만차라 ${_shortName(stop.stationName)}에 안 서고 직행할 때 알려주세요',
-          ),
-        );
-      }
     }
     return actions;
   }
@@ -592,7 +751,7 @@ class _ShuttleDelayReportSheetState extends State<ShuttleDelayReportSheet> {
                 TextButton(
                   key: const ValueKey('delay-continue-riding'),
                   onPressed: _continueRiding,
-                  child: const Text('탑승 모드로 계속'),
+                  child: const Text('네, 타고 있어요'),
                 ),
               ],
             ),

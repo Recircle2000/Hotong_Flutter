@@ -169,6 +169,41 @@ int defaultReportStopIndex({
   return bestIndex;
 }
 
+/// 여정 화면에서 연 시트의 승차·하차 정류장 위치(정류장 목록 인덱스)
+typedef ShuttleReportStopRange = ({int boarding, int alighting});
+
+/// 모드별로 고를 수 있는 정류장 인덱스.
+///
+/// [range]가 있으면(여정 화면) 대기는 승차 정류장만, 탑승은 승차~하차 구간만 고른다.
+/// 없거나 목록과 맞지 않으면 전체 정류장을 고를 수 있다.
+List<int> selectableReportStopIndexes({
+  required int stopCount,
+  required ShuttleDelayReportMode mode,
+  ShuttleReportStopRange? range,
+}) {
+  final all = [for (var index = 0; index < stopCount; index++) index];
+  if (range == null ||
+      range.boarding < 0 ||
+      range.alighting >= stopCount ||
+      range.alighting < range.boarding) {
+    return all;
+  }
+  if (mode == ShuttleDelayReportMode.waiting) return [range.boarding];
+  return [
+    for (var index = range.boarding; index <= range.alighting; index++) index,
+  ];
+}
+
+/// [index]가 고를 수 없는 위치면 가장 가까운 고를 수 있는 위치로 옮긴다.
+int clampToSelectableIndex(int index, List<int> selectable) {
+  if (selectable.isEmpty || selectable.contains(index)) return index;
+  var best = selectable.first;
+  for (final candidate in selectable) {
+    if ((candidate - index).abs() < (best - index).abs()) best = candidate;
+  }
+  return best;
+}
+
 /// 같은 정류장에 같은 종류를 20분 안에 이미 냈으면 그 제보.
 MyShuttleDelayReport? recentRepeatReport({
   required List<MyShuttleDelayReport> myReports,
@@ -236,4 +271,211 @@ int? emphasizedScheduleId({
     }
   }
   return best?.id;
+}
+
+/// 승차 정류장 예정 시각이 지나도 이 시간 동안은 "아직 안 왔을 수 있는" 회차로 본다.
+const Duration kAwaitingArrivalGrace = Duration(minutes: 15);
+
+/// "아직 안 왔어요" 제보가 살아 있으면 이 시간까지 늘려서 기다린다.
+const Duration kAwaitingArrivalMax = Duration(minutes: 30);
+
+/// 내 도착 제보 뒤 "이 버스 타셨나요?"를 묻는 시간
+const Duration kBoardPromptWindow = Duration(minutes: 20);
+
+/// 하차 정류장 예정 시각(+지연)이 이만큼 지나면 탑승 중 표시를 끝낸다.
+const Duration kRidingSessionTail = Duration(minutes: 30);
+
+/// 여정 카드의 승차 정류장 기준 제보 단계
+enum BoardingReportPhase {
+  /// 바로 제보를 보여 주지 않는다.
+  none,
+
+  /// 승차 예정 5분 전부터 예정 시각까지. "방금 왔어요"만 받는다.
+  beforeDeparture,
+
+  /// 예정 시각이 지났지만 버스 도착을 확인하지 못했다. "아직 안 왔어요"도 받는다.
+  awaiting,
+}
+
+bool _isSameRun(
+  MyShuttleDelayReport report, {
+  required int routeId,
+  required int scheduleId,
+}) =>
+    report.routeId == routeId &&
+    (report.scheduleId == null || report.scheduleId == scheduleId);
+
+/// 이 회차 [boardingStopOrder] 또는 그 뒤 정류장에 내가 낸 마지막 도착 제보
+MyShuttleDelayReport? myArrivalAtOrAfter({
+  required List<MyShuttleDelayReport> myReports,
+  required int routeId,
+  required int scheduleId,
+  required int boardingStopOrder,
+}) {
+  MyShuttleDelayReport? latest;
+  for (final report in myReports) {
+    if (report.type != ShuttleDelayReportType.arrived ||
+        report.stopOrder < boardingStopOrder ||
+        !_isSameRun(report, routeId: routeId, scheduleId: scheduleId)) {
+      continue;
+    }
+    if (latest == null || report.reportedAt.isAfter(latest.reportedAt)) {
+      latest = report;
+    }
+  }
+  return latest;
+}
+
+/// 여정 카드에서 승차 정류장 바로 제보를 보여 줄 단계.
+///
+/// [boardingTime]은 승차 정류장 예정 시각에 확정 지연을 더한 값이다.
+/// 관리자 결행 회차와 내가 이미 도착을 제보한 회차는 [BoardingReportPhase.none]이다.
+BoardingReportPhase boardingReportPhase({
+  required DateTime boardingTime,
+  required DateTime now,
+  required int routeId,
+  required int scheduleId,
+  required int boardingStopOrder,
+  ShuttleRunDelay? run,
+  List<MyShuttleDelayReport> myReports = const [],
+}) {
+  if (run?.isCancelled ?? false) return BoardingReportPhase.none;
+  final mine = myArrivalAtOrAfter(
+    myReports: myReports,
+    routeId: routeId,
+    scheduleId: scheduleId,
+    boardingStopOrder: boardingStopOrder,
+  );
+  if (mine != null) return BoardingReportPhase.none;
+  if (now.isBefore(boardingTime.subtract(kReportOpenBefore))) {
+    return BoardingReportPhase.none;
+  }
+  if (now.isBefore(boardingTime)) return BoardingReportPhase.beforeDeparture;
+  // 뒤 정류장의 "아직 안 왔어요"는 내 정류장을 지났는지 알려 주지 못하므로 세지 않는다.
+  final notYetActive = run?.notYet?.forStop(boardingStopOrder) != null;
+  final until = boardingTime.add(
+    notYetActive ? kAwaitingArrivalMax : kAwaitingArrivalGrace,
+  );
+  return now.isBefore(until)
+      ? BoardingReportPhase.awaiting
+      : BoardingReportPhase.none;
+}
+
+/// 내가 승차 정류장 도착을 제보한 지 얼마 안 돼 "이 버스 타셨나요?"를 물을지
+bool shouldAskBoarded({
+  required DateTime now,
+  required int routeId,
+  required int scheduleId,
+  required int boardingStopOrder,
+  List<MyShuttleDelayReport> myReports = const [],
+}) {
+  for (final report in myReports) {
+    if (report.type != ShuttleDelayReportType.arrived ||
+        report.mode != ShuttleDelayReportMode.waiting ||
+        report.stopOrder != boardingStopOrder ||
+        !_isSameRun(report, routeId: routeId, scheduleId: scheduleId)) {
+      continue;
+    }
+    if (now.difference(report.reportedAt) < kBoardPromptWindow) return true;
+  }
+  return false;
+}
+
+/// 시트를 열 때 고를 모드. 이 회차를 타고 있다는 흔적이 있으면 "타고 있어요".
+///
+/// 흔적: 탑승 중 표시 중, 최근 탑승 모드 제보, 여정의 승차 정류장 도착 제보.
+ShuttleDelayReportMode inferReportMode({
+  required DateTime now,
+  required int routeId,
+  required int scheduleId,
+  List<MyShuttleDelayReport> myReports = const [],
+  int? boardingStopOrder,
+  bool ridingThisRun = false,
+}) {
+  if (ridingThisRun) return ShuttleDelayReportMode.riding;
+  for (final report in myReports) {
+    if (!_isSameRun(report, routeId: routeId, scheduleId: scheduleId)) {
+      continue;
+    }
+    if (now.difference(report.reportedAt) > const Duration(minutes: 90)) {
+      continue;
+    }
+    if (report.mode == ShuttleDelayReportMode.riding) {
+      return ShuttleDelayReportMode.riding;
+    }
+    if (boardingStopOrder != null &&
+        report.type == ShuttleDelayReportType.arrived &&
+        report.stopOrder == boardingStopOrder) {
+      return ShuttleDelayReportMode.riding;
+    }
+  }
+  return ShuttleDelayReportMode.waiting;
+}
+
+/// 탑승 중 바에서 다음에 제보할 정류장 인덱스. 하차 정류장까지 제보했으면 null.
+///
+/// 이 회차 제보와, 탑승을 시작한 뒤([since]) 같은 노선에 낸 도착 제보를 함께 본다.
+/// 서버가 다른 회차로 맞춰도 내 위치는 그대로 이어 가기 위해서다.
+int? ridingNextStopIndex({
+  required List<ScheduleStop> stops,
+  required int boardingIndex,
+  required int alightingIndex,
+  required int routeId,
+  required int scheduleId,
+  List<MyShuttleDelayReport> myReports = const [],
+  DateTime? since,
+}) {
+  if (stops.isEmpty ||
+      boardingIndex < 0 ||
+      alightingIndex >= stops.length ||
+      alightingIndex < boardingIndex) {
+    return null;
+  }
+  final firstOrder = stops[boardingIndex].stopOrder;
+  final lastOrder = stops[alightingIndex].stopOrder;
+  int? reachedOrder;
+  for (final report in myReports) {
+    // 만차로 안 서고 지나간 정류장도 지난 것으로 본다.
+    final passed =
+        report.type == ShuttleDelayReportType.arrived ||
+        report.type == ShuttleDelayReportType.passedBy;
+    if (!passed || report.routeId != routeId) continue;
+    final sameRun =
+        report.scheduleId == null || report.scheduleId == scheduleId;
+    final duringRide = since != null && !report.reportedAt.isBefore(since);
+    if (!sameRun && !duringRide) continue;
+    if (report.stopOrder < firstOrder || report.stopOrder > lastOrder) continue;
+    if (reachedOrder == null || report.stopOrder > reachedOrder) {
+      reachedOrder = report.stopOrder;
+    }
+  }
+  if (reachedOrder == null) {
+    // 아직 아무 정류장도 안 지났으면 승차 정류장 다음부터 받는다.
+    return boardingIndex < alightingIndex ? boardingIndex + 1 : boardingIndex;
+  }
+  for (var index = boardingIndex; index <= alightingIndex; index++) {
+    if (stops[index].stopOrder > reachedOrder) return index;
+  }
+  return null;
+}
+
+/// 탑승 중 표시를 끝낼 때인지. 날짜가 바뀌었거나 하차 예정(+지연) 뒤 30분이 지났다.
+bool isRidingSessionOver({
+  required String sessionDate,
+  required String today,
+  required DateTime now,
+  required String alightingTime,
+  ShuttleRunDelay? run,
+  int? alightingStopOrder,
+}) {
+  if (sessionDate != today) return true;
+  final scheduled = timeOnDate(alightingTime, now);
+  if (scheduled == null) return false;
+  final delay = alightingStopOrder == null
+      ? null
+      : displayedStopDelay(run, alightingStopOrder);
+  final end = scheduled
+      .add(Duration(minutes: math.max(0, delay ?? 0)))
+      .add(kRidingSessionTail);
+  return now.isAfter(end);
 }

@@ -73,17 +73,65 @@ class ShuttleStopDelay {
   }
 }
 
-/// "아직 안 왔어요" 제보 묶음
-class ShuttleNotYet {
-  const ShuttleNotYet({required this.count, this.asOf});
+/// 한 정류장의 "아직 안 왔어요" 제보
+class ShuttleNotYetStop {
+  const ShuttleNotYetStop({
+    required this.stopOrder,
+    required this.count,
+    this.asOf,
+    this.skipPossible = false,
+  });
 
+  final int stopOrder;
   final int count;
   final DateTime? asOf;
 
+  /// 만차로 직행했을 수 있는 정류장·시간대의 제보
+  final bool skipPossible;
+
+  factory ShuttleNotYetStop.fromJson(Map<String, dynamic> json) {
+    return ShuttleNotYetStop(
+      stopOrder: _asInt(json['stop_order']) ?? 0,
+      count: _asInt(json['count']) ?? 0,
+      asOf: _asDateTime(json['as_of']),
+      skipPossible: json['skip_possible'] == true,
+    );
+  }
+}
+
+/// "아직 안 왔어요" 제보 묶음.
+///
+/// 정류장 S에 아직 안 왔다는 제보는 S와 그 뒤 정류장에만 뜻이 있다.
+/// 앞 정류장을 보는 사람에게는 버스가 이미 지나갔는지 알려 주지 못한다.
+class ShuttleNotYet {
+  const ShuttleNotYet({required this.count, this.asOf, this.stops = const []});
+
+  /// 회차 전체 기준(서로 다른 기기 수)
+  final int count;
+  final DateTime? asOf;
+
+  /// 정류장 순서대로
+  final List<ShuttleNotYetStop> stops;
+
+  /// [stopOrder] 정류장을 보는 사람에게 해당하는 제보.
+  /// 그 정류장이나 앞 정류장 제보 중 가장 가까운 것이고, 없으면 null.
+  ShuttleNotYetStop? forStop(int stopOrder) {
+    ShuttleNotYetStop? best;
+    for (final item in stops) {
+      if (item.count <= 0 || item.stopOrder > stopOrder) continue;
+      if (best == null || item.stopOrder > best.stopOrder) best = item;
+    }
+    return best;
+  }
+
   factory ShuttleNotYet.fromJson(Map<String, dynamic> json) {
+    final stops =
+        _asMapList(json['stops']).map(ShuttleNotYetStop.fromJson).toList()
+          ..sort((a, b) => a.stopOrder.compareTo(b.stopOrder));
     return ShuttleNotYet(
       count: _asInt(json['count']) ?? 0,
       asOf: _asDateTime(json['as_of']),
+      stops: List.unmodifiable(stops),
     );
   }
 }
@@ -188,6 +236,62 @@ class ShuttleRunDelay {
   }
 }
 
+/// 만차면 안 서고 직행하는 일이 잦은 정류장과 시간대 (관리자 설정)
+class ShuttleSkipProneStop {
+  const ShuttleSkipProneStop({
+    required this.routeId,
+    required this.stationId,
+    required this.startMinutes,
+    required this.endMinutes,
+  });
+
+  final int routeId;
+  final int stationId;
+
+  /// 0시부터 센 분. 끝이 시작보다 이르면 자정을 넘는 시간대다.
+  final int startMinutes;
+  final int endMinutes;
+
+  bool covers({
+    required int routeId,
+    required int stationId,
+    required DateTime at,
+  }) {
+    if (routeId != this.routeId || stationId != this.stationId) return false;
+    final minutes = at.hour * 60 + at.minute;
+    if (startMinutes <= endMinutes) {
+      return startMinutes <= minutes && minutes <= endMinutes;
+    }
+    return minutes >= startMinutes || minutes <= endMinutes;
+  }
+
+  /// 형식이 맞지 않으면 null
+  static ShuttleSkipProneStop? tryParse(Map<String, dynamic> json) {
+    final routeId = _asInt(json['route_id']);
+    final stationId = _asInt(json['station_id']);
+    final start = _parseHourMinute(json['start']);
+    final end = _parseHourMinute(json['end']);
+    if (routeId == null || stationId == null || start == null || end == null) {
+      return null;
+    }
+    return ShuttleSkipProneStop(
+      routeId: routeId,
+      stationId: stationId,
+      startMinutes: start,
+      endMinutes: end,
+    );
+  }
+
+  static int? _parseHourMinute(Object? raw) {
+    final parts = raw?.toString().split(':');
+    if (parts == null || parts.length < 2) return null;
+    final hour = int.tryParse(parts[0]);
+    final minute = int.tryParse(parts[1]);
+    if (hour == null || minute == null) return null;
+    return hour * 60 + minute;
+  }
+}
+
 /// `GET /shuttle/delays?date=` 응답
 class ShuttleDelaysResponse {
   const ShuttleDelaysResponse({
@@ -195,12 +299,14 @@ class ShuttleDelaysResponse {
     required this.enabled,
     required this.items,
     this.serverTime,
+    this.skipProneStops = const [],
   });
 
   final String date;
   final bool enabled;
   final DateTime? serverTime;
   final List<ShuttleRunDelay> items;
+  final List<ShuttleSkipProneStop> skipProneStops;
 
   factory ShuttleDelaysResponse.fromJson(Map<String, dynamic> json) {
     return ShuttleDelaysResponse(
@@ -210,6 +316,10 @@ class ShuttleDelaysResponse {
       items: _asMapList(json['items'])
           .map(ShuttleRunDelay.fromJson)
           .where((item) => item.status != ShuttleRunDelayStatus.unknown)
+          .toList(growable: false),
+      skipProneStops: _asMapList(json['skip_prone_stops'])
+          .map(ShuttleSkipProneStop.tryParse)
+          .whereType<ShuttleSkipProneStop>()
           .toList(growable: false),
     );
   }

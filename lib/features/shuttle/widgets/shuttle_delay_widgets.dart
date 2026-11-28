@@ -16,9 +16,12 @@ Color shuttleDelayRed(BuildContext context) =>
 Color _muted(BuildContext context) => Theme.of(context).hintColor;
 
 /// 배지 문구와 강조 여부. 보여 줄 게 없으면 null.
+///
+/// [boardingStopOrder]를 주면 그 정류장이나 앞 정류장의 "아직 안 왔어요"만 센다.
 ({String label, bool emphasized})? shuttleDelayBadgeContent(
-  ShuttleRunDelay? run,
-) {
+  ShuttleRunDelay? run, {
+  int? boardingStopOrder,
+}) {
   if (run == null) return null;
   switch (run.status) {
     case ShuttleRunDelayStatus.cancelled:
@@ -31,7 +34,9 @@ Color _muted(BuildContext context) => Theme.of(context).hintColor;
       if (run.confirmed) return null;
       return (label: '지연 제보 ${run.reporterCount}명', emphasized: false);
     case ShuttleRunDelayStatus.notYet:
-      final count = run.notYet?.count ?? 0;
+      final count = boardingStopOrder == null
+          ? run.notYet?.count ?? 0
+          : run.notYet?.forStop(boardingStopOrder)?.count ?? 0;
       if (count <= 0) return null;
       return (label: '미도착 제보 $count명', emphasized: false);
     case ShuttleRunDelayStatus.skipped:
@@ -53,6 +58,7 @@ class ShuttleDelayBadge extends StatelessWidget {
     super.key,
     required this.run,
     this.finished = false,
+    this.boardingStopOrder,
   });
 
   final ShuttleRunDelay? run;
@@ -60,9 +66,15 @@ class ShuttleDelayBadge extends StatelessWidget {
   /// 운행이 끝난 회차는 흐리게 보여 준다.
   final bool finished;
 
+  /// 여정처럼 타는 정류장이 정해진 화면에서 넘긴다.
+  final int? boardingStopOrder;
+
   @override
   Widget build(BuildContext context) {
-    final content = shuttleDelayBadgeContent(run);
+    final content = shuttleDelayBadgeContent(
+      run,
+      boardingStopOrder: boardingStopOrder,
+    );
     if (content == null) return const SizedBox.shrink();
     final color = content.emphasized
         ? shuttleDelayRed(context)
@@ -271,9 +283,12 @@ class ShuttleDelayCaptionLine {
   final bool emphasized;
 }
 
+/// [boardingStopOrder]를 주면 "아직 안 왔어요"는 그 정류장이나 앞 정류장 제보 중
+/// 가장 가까운 것 하나만 보여 준다. 없으면 회차 전체를 보는 화면이라 정류장마다 보여 준다.
 List<ShuttleDelayCaptionLine> shuttleDelayCaptionLines(
   ShuttleRunDelay? run, {
   List<ScheduleStop> stops = const [],
+  int? boardingStopOrder,
 }) {
   if (run == null) return const [];
   if (run.isCancelled) {
@@ -324,21 +339,31 @@ List<ShuttleDelayCaptionLine> shuttleDelayCaptionLines(
   }
 
   final notYet = run.notYet;
-  if (notYet != null && notYet.count > 0) {
-    final notYetAsOf = notYet.asOf == null ? null : formatClock(notYet.asOf!);
-    lines.add(
-      ShuttleDelayCaptionLine(
-        [
-          '아직 안 왔다는 제보 ${notYet.count}명',
-          if (run.skipPossible)
-            '만차로 직행했을 수 있어요'
-          else if (notYetAsOf != null)
-            '$notYetAsOf 기준',
-        ].join(' · '),
-      ),
-    );
+  if (notYet != null) {
+    final nearest = boardingStopOrder == null
+        ? null
+        : notYet.forStop(boardingStopOrder);
+    final relevant = boardingStopOrder == null
+        ? notYet.stops.where((item) => item.count > 0)
+        : [if (nearest != null) nearest];
+    for (final item in relevant) {
+      lines.add(ShuttleDelayCaptionLine(_notYetLine(item, stops)));
+    }
   }
   return lines;
+}
+
+// "천안역에서 아직 안 왔다는 제보 2명 · 08:38 기준"
+String _notYetLine(ShuttleNotYetStop item, List<ScheduleStop> stops) {
+  final name = _stationNameAt(stops, item.stopOrder);
+  final asOf = item.asOf == null ? null : formatClock(item.asOf!);
+  // 기점에서는 버스가 "오는" 게 아니라 "떠나는" 것이다.
+  final isOrigin = stops.isNotEmpty && stops.first.stopOrder == item.stopOrder;
+  final status = isOrigin ? '아직 출발 안 했다는' : '아직 안 왔다는';
+  return [
+    '${name == null ? '' : '$name에서 '}$status 제보 ${item.count}명',
+    if (item.skipPossible) '만차로 직행했을 수 있어요' else if (asOf != null) '$asOf 기준',
+  ].join(' · ');
 }
 
 // "천안아산역 [천캠방향]"에서 괄호 앞 이름만 쓴다.
@@ -358,15 +383,23 @@ class ShuttleDelayCaption extends StatelessWidget {
     required this.run,
     this.stops = const [],
     this.padding = EdgeInsets.zero,
+    this.boardingStopOrder,
   });
 
   final ShuttleRunDelay? run;
   final List<ScheduleStop> stops;
   final EdgeInsetsGeometry padding;
 
+  /// 여정처럼 타는 정류장이 정해진 화면에서 넘긴다.
+  final int? boardingStopOrder;
+
   @override
   Widget build(BuildContext context) {
-    final lines = shuttleDelayCaptionLines(run, stops: stops);
+    final lines = shuttleDelayCaptionLines(
+      run,
+      stops: stops,
+      boardingStopOrder: boardingStopOrder,
+    );
     if (lines.isEmpty) return const SizedBox.shrink();
     final red = shuttleDelayRed(context);
     final muted = _muted(context);
