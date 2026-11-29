@@ -188,7 +188,6 @@ class _HomeViewState extends State<HomeView>
         // 셔틀을 타고 있다고 표시했으면 아래쪽에 두 줄로 다음 정류장을 바로 알린다.
         // 본문은 그 위에서 끝나므로 넓은 화면에서도 내용을 가리지 않는다.
         bottomNavigationBar: const ShuttleRidingBar(
-          compact: true,
           padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
         ),
         body: SingleChildScrollView(

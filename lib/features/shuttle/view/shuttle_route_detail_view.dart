@@ -8,12 +8,11 @@ import 'package:get/get.dart';
 import 'package:hsro/features/shuttle/models/shuttle_delay_models.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/services/shuttle_delay_service.dart';
-import 'package:hsro/features/shuttle/utils/shuttle_delay_logic.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
-import 'package:hsro/features/shuttle/widgets/shuttle_delay_report_sheet.dart';
 import 'package:hsro/features/shuttle/widgets/shuttle_delay_widgets.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_stop_live_widgets.dart';
 
 class ShuttleRouteDetailView extends StatefulWidget {
   final int scheduleId;
@@ -268,57 +267,31 @@ class _ShuttleRouteDetailViewState extends State<ShuttleRouteDetailView> {
                   ),
                 ),
               ),
-              if (_canReport) _buildDelayReportButton(departureTime),
             ],
           ),
           if (_delay != null)
             ShuttleDelayCaption(
               run: _delay,
-              stops: viewModel.scheduleStops,
               padding: const EdgeInsets.only(top: 8),
+            ),
+          // 노선을 아는 화면에서만 이 노선 정류장 실시간을 보여 준다.
+          if (_delayEnabled && widget.routeId != null)
+            ShuttleLiveSummaryCard(
+              routeId: widget.routeId!,
+              stations: _liveStations(),
+              service: _delayService,
+              padding: const EdgeInsets.only(top: 12),
             ),
         ],
       ),
     );
   }
 
-  int? get _reportRouteId => widget.routeId ?? _delay?.routeId;
-
-  // 첫 정류장 5분 전 ~ 마지막 정류장 60분 뒤에만 제보 버튼을 보여 준다.
-  bool get _canReport {
-    if (!_delayEnabled || _reportRouteId == null) return false;
-    final stops = viewModel.scheduleStops;
-    return isReportWindowOpen(stops, _delayService!.now(), run: _delay);
-  }
-
-  Widget _buildDelayReportButton(String departureTime) {
-    final color = _accentColor;
-    return TextButton.icon(
-      key: const ValueKey('shuttle-delay-report-button'),
-      onPressed: () {
-        HapticFeedback.lightImpact();
-        showShuttleDelayReportSheet(
-          context,
-          routeId: _reportRouteId!,
-          scheduleId: widget.scheduleId,
-          stops: viewModel.scheduleStops.toList(),
-          scheduleLabel: (id) => id == widget.scheduleId ? departureTime : null,
-          service: _delayService,
-        );
-      },
-      style: TextButton.styleFrom(
-        foregroundColor: color,
-        backgroundColor: color.withValues(alpha: 0.10),
-        visualDensity: VisualDensity.compact,
-        shape: const StadiumBorder(),
-      ),
-      icon: const Icon(Icons.campaign_outlined, size: 16),
-      label: const Text(
-        '지연 제보',
-        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-      ),
-    );
-  }
+  List<({int id, String name})> _liveStations() => [
+        for (final stop in viewModel.scheduleStops)
+          if (stop.stationId != null)
+            (id: stop.stationId!, name: _splitStationName(stop.stationName).$1),
+      ];
 
   // "천안아산역 [천캠방향]"을 이름과 보조 설명으로 나눈다
   (String, String?) _splitStationName(String raw) {

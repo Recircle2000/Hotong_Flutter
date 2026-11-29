@@ -1,97 +1,127 @@
-// 시트 없이 바로 보내는 셔틀 지연 제보 (여정 카드, 탑승 중 바)
+// 시트 없이 바로 보내는 셔틀 지연 제보 (기다리는 중 바, 탑승 중 바)
 import 'package:flutter/material.dart';
 import 'package:hsro/features/shuttle/models/shuttle_delay_models.dart';
-import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/repository/shuttle_delay_repository.dart';
 import 'package:hsro/features/shuttle/services/shuttle_delay_service.dart';
 import 'package:hsro/features/shuttle/services/shuttle_report_location_checker.dart';
-import 'package:hsro/features/shuttle/widgets/shuttle_delay_report_sheet.dart';
 import 'package:hsro/features/shuttle/widgets/shuttle_delay_widgets.dart';
 
-/// 정류장 근처인지 확인한 뒤 제보를 보내고 결과를 SnackBar로 알린다. 보냈으면 true.
+/// 정류장 근처인지 기기 안에서만 확인한다. [stationIds] 중 하나 근처면 된다.
 ///
-/// [source]는 Analytics 구분용(journey, riding_bar)이고 정류장·회차 정보는 넣지 않는다.
-///
-/// 위치는 [stop] 근처인지 본다. [nearStops]를 주면 그 정류장들 중 하나 근처면 된다
-/// (안 서고 지나간 정류장은 방금 떠난 정류장 근처에서도 받는다).
-Future<bool> submitQuickShuttleReport(
+/// 버튼을 처음 누를 때 시작해 두면 칩을 고르는 동안 끝난다.
+Future<ShuttleReportLocationResult> checkShuttleReportLocation(
   BuildContext context, {
-  required ShuttleDelayService service,
-  required int routeId,
-  required int scheduleId,
-  required ScheduleStop stop,
-  required ShuttleDelayReportType type,
+  required List<int> stationIds,
   required ShuttleDelayReportMode mode,
-  required String source,
-  ShuttleScheduleLabel? scheduleLabel,
-  ShuttleReportLocationChecker? locationChecker,
-  List<ScheduleStop>? nearStops,
+  ShuttleReportLocationChecker? checker,
 }) async {
-  final stationId = stop.stationId;
-  if (stationId == null) return false;
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  service.logEvent('shuttle_delay_quick_report', {
-    'source': source,
-    'type': type.code,
-    'mode': mode.code,
-  });
-
-  final checker = locationChecker ?? ShuttleReportLocationChecker();
-  final checkIds = [
-    for (final item in nearStops ?? [stop])
-      if (item.stationId != null) item.stationId!,
-  ];
+  final locationChecker = checker ?? ShuttleReportLocationChecker();
   var location = ShuttleReportLocationResult.unavailable;
-  for (final id in checkIds) {
-    if (!context.mounted) return false;
-    location = await checker.check(context, stationId: id, mode: mode);
+  for (final id in stationIds) {
+    if (!context.mounted) return ShuttleReportLocationResult.unavailable;
+    location = await locationChecker.check(context, stationId: id, mode: mode);
     // 멀어서 실패했을 때만 다음 정류장으로 다시 본다.
     if (location != ShuttleReportLocationResult.tooFar) break;
   }
-  if (location != ShuttleReportLocationResult.ok) {
+  return location;
+}
+
+/// 위치를 확인한 뒤 제보를 보내고 결과를 SnackBar로 알린다. 보냈으면 결과, 아니면 null.
+///
+/// [source]는 Analytics 구분용(wait_bar, riding_bar, riding_picker)이고 정류장·노선 정보는 넣지 않는다.
+/// [location]을 주면 미리 시작한 위치 확인 결과를 쓴다. 없으면 [stationId] 근처인지 지금 본다.
+/// [acceptAlreadyReported]면 이미 낸 제보도 보낸 것으로 본다("탔어요" 다시 누르기).
+Future<ShuttleSubmitResult?> submitQuickShuttleReport(
+  BuildContext context, {
+  required ShuttleDelayService service,
+  required List<int> routeIds,
+  required int stationId,
+  required ShuttleDelayReportType type,
+  required ShuttleDelayReportMode mode,
+  required String source,
+  Map<int, int> stopOrders = const {},
+  int? waitedMinutes,
+  bool full = false,
+  int? scheduleId,
+  DateTime? pressedAt,
+  Future<ShuttleReportLocationResult>? location,
+  ShuttleReportLocationChecker? locationChecker,
+  String successMessage = '알렸어요. 고마워요',
+  bool acceptAlreadyReported = false,
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final pressed = pressedAt ?? service.deviceNow();
+  final checked =
+      await (location ??
+          checkShuttleReportLocation(
+            context,
+            stationIds: [stationId],
+            mode: mode,
+            checker: locationChecker,
+          ));
+  if (checked != ShuttleReportLocationResult.ok) {
     service.logEvent('shuttle_delay_location_fail', {
-      'reason': location.reasonCode,
+      'reason': checked.reasonCode,
     });
     final canOpenSettings =
-        location == ShuttleReportLocationResult.deniedForever ||
-        location == ShuttleReportLocationResult.serviceDisabled;
+        checked == ShuttleReportLocationResult.deniedForever ||
+        checked == ShuttleReportLocationResult.serviceDisabled;
     _show(
       messenger,
-      location.message,
+      checked.message,
       action: canOpenSettings
           ? SnackBarAction(
               label: '설정 열기',
               onPressed: () =>
-                  ShuttleReportLocationChecker.openSettingsFor(location),
+                  ShuttleReportLocationChecker.openSettingsFor(checked),
             )
           : null,
     );
-    return false;
+    return null;
   }
 
   try {
     final result = await service.submit(
-      routeId: routeId,
+      routeIds: routeIds,
       stationId: stationId,
-      stopOrder: stop.stopOrder,
+      stopOrders: stopOrders,
       type: type,
       mode: mode,
-      hintScheduleId: scheduleId,
+      waitedMinutes: waitedMinutes,
+      full: full,
+      pressedAt: pressed,
+      scheduleId: scheduleId,
+      source: source,
     );
-    _show(
-      messenger,
-      shuttleDelayResultMessage(
-        matchedScheduleId: result.matchedScheduleId,
-        ambiguous: result.ambiguous,
-        openedScheduleId: scheduleId,
-        scheduleLabel: scheduleLabel,
-      ),
-    );
+    _show(messenger, result.queued ? '연결이 안 돼요. 연결되면 바로 보낼게요' : successMessage);
+    return result;
+  } on ShuttleDelayReportException catch (error) {
+    if (acceptAlreadyReported && error.code == 'ALREADY_REPORTED') {
+      return (clientReportId: '', routeIds: routeIds, queued: false);
+    }
+    _show(messenger, error.message);
+  } catch (_) {
+    _show(messenger, '제보를 보내지 못했어요. 다시 시도해주세요.');
+  }
+  return null;
+}
+
+/// 방금 보낸 제보를 취소하고 결과를 알린다. 취소했으면 true.
+Future<bool> withdrawQuickShuttleReport(
+  BuildContext context, {
+  required ShuttleDelayService service,
+  required String clientReportId,
+  String message = '취소했어요',
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    await service.withdraw(clientReportId);
+    _show(messenger, message);
     return true;
   } on ShuttleDelayReportException catch (error) {
     _show(messenger, error.message);
   } catch (_) {
-    _show(messenger, '제보를 보내지 못했어요. 다시 시도해주세요.');
+    _show(messenger, '취소하지 못했어요. 다시 시도해주세요.');
   }
   return false;
 }
@@ -101,7 +131,7 @@ void _show(
   String message, {
   SnackBarAction? action,
 }) {
-  if (messenger == null) return;
+  if (messenger == null || message.isEmpty) return;
   messenger
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -113,7 +143,7 @@ void _show(
     );
 }
 
-/// 여정 카드·탑승 중 바에서 쓰는 44pt 높이 제보 버튼
+/// 기다리는 중 바·탑승 중 바에서 쓰는 44pt 높이 제보 버튼
 class ShuttleQuickReportButton extends StatelessWidget {
   const ShuttleQuickReportButton({
     super.key,

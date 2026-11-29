@@ -12,7 +12,7 @@ import 'package:hsro/features/shuttle/services/shuttle_delay_service.dart';
 import 'package:hsro/features/shuttle/utils/shuttle_delay_logic.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
-import 'package:hsro/features/shuttle/widgets/shuttle_delay_report_sheet.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_stop_live_widgets.dart';
 import 'package:hsro/features/shuttle/widgets/shuttle_delay_widgets.dart';
 import 'package:hsro/shared/widgets/auto_scroll_text.dart';
 import 'package:intl/intl.dart';
@@ -88,6 +88,7 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
     if (_delayService != null && _isViewingToday()) {
       _delayService.startPolling();
       _delayPolling = true;
+      unawaited(_loadLiveStations());
     }
 
     // 진입 시 스케줄이 없으면 먼저 조회
@@ -670,6 +671,28 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
     }
   }
 
+  // '지금 버스' 요약에 쓰는 노선 정류장 순서
+  List<({int id, String name})>? _liveStations;
+
+  Future<void> _loadLiveStations() async {
+    final stations = await viewModel.fetchStationsForRoute(widget.routeId);
+    if (!mounted || stations == null || stations.isEmpty) return;
+    final ordered = [...stations]
+      ..sort((a, b) => a.stopOrder.compareTo(b.stopOrder));
+    setState(() {
+      _liveStations = [
+        for (final station in ordered)
+          (
+            id: station.stationId,
+            name: station.stationName.replaceFirst(
+              RegExp(r'\s*\[.*\]\s*$'),
+              '',
+            ),
+          ),
+      ];
+    });
+  }
+
   /// 오늘이고 서버 스위치가 켜져 있을 때만 지연을 보여 준다.
   bool get _isDelayActive =>
       _delayService != null &&
@@ -697,26 +720,6 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
     );
   }
 
-  String? _scheduleStartLabel(int scheduleId) {
-    final schedule =
-        viewModel.schedules.firstWhereOrNull((item) => item.id == scheduleId);
-    return schedule == null
-        ? null
-        : DateFormat('HH:mm').format(schedule.startTime);
-  }
-
-  void _openDelayReport(int scheduleId, List<ScheduleStop> stops) {
-    HapticFeedback.lightImpact();
-    showShuttleDelayReportSheet(
-      context,
-      routeId: widget.routeId,
-      scheduleId: scheduleId,
-      stops: stops,
-      scheduleLabel: _scheduleStartLabel,
-      service: _delayService,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -730,6 +733,14 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
           children: [
             // 노선명, 운행 유형, 첫차/막차 요약
             _buildHeaderInfo(),
+            // 오늘 이 노선 정류장에서 이용자가 본 버스
+            if (_liveStations != null && _isViewingToday())
+              ShuttleLiveSummaryCard(
+                routeId: widget.routeId,
+                stations: _liveStations!,
+                service: _delayService,
+                padding: const EdgeInsets.only(top: 12),
+              ),
             const SizedBox(height: 20),
             // 회차별 시간표 목록
             Expanded(
@@ -1408,9 +1419,6 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
 
     final stops = _inlineStopsCache[scheduleId];
     final delay = _delayFor(scheduleId);
-    final canReport = _isDelayActive &&
-        stops != null &&
-        isReportWindowOpen(stops, _now(), run: delay);
     final isNoStops = _noStopsScheduleIds.contains(scheduleId);
     if (isNoStops || stops == null || stops.isEmpty) {
       return _buildInlineCardShell(
@@ -1475,10 +1483,6 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
                   ),
                 ),
                 const Spacer(),
-                if (canReport) ...[
-                  _buildDelayReportButton(scheduleId, stops),
-                  const SizedBox(width: 6),
-                ],
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1504,7 +1508,6 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
           if (delay != null)
             ShuttleDelayCaption(
               run: delay,
-              stops: stops,
               padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
             ),
           Divider(
@@ -1583,37 +1586,6 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
       ),
       clipBehavior: Clip.antiAlias,
       child: child,
-    );
-  }
-
-  Widget _buildDelayReportButton(int scheduleId, List<ScheduleStop> stops) {
-    final color = shuttleDelayRed(context);
-    return Material(
-      color: color.withValues(alpha: 0.12),
-      borderRadius: BorderRadius.circular(999),
-      child: InkWell(
-        key: const ValueKey('shuttle-delay-report-button'),
-        borderRadius: BorderRadius.circular(999),
-        onTap: () => _openDelayReport(scheduleId, stops),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.campaign_outlined, size: 13, color: color),
-              const SizedBox(width: 3),
-              Text(
-                '지연 제보',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: color,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 

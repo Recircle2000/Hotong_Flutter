@@ -1,12 +1,12 @@
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hsro/features/shuttle/models/shuttle_delay_models.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/repository/shuttle_delay_repository.dart';
 import 'package:hsro/features/shuttle/services/shuttle_delay_service.dart';
 import 'package:hsro/features/shuttle/utils/shuttle_delay_logic.dart';
-import 'package:hsro/features/shuttle/widgets/shuttle_delay_report_sheet.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -48,6 +48,7 @@ MyShuttleDelayReport _mine({
   ShuttleDelayReportType type = ShuttleDelayReportType.arrived,
   int stationId = 20,
   int? scheduleId = 7,
+  bool full = false,
 }) => MyShuttleDelayReport(
   routeId: 1,
   stationId: stationId,
@@ -56,7 +57,95 @@ MyShuttleDelayReport _mine({
   type: type,
   mode: ShuttleDelayReportMode.riding,
   reportedAt: at,
+  full: full,
 );
+
+ShuttleJourney _journey(
+  int scheduleId,
+  String time, {
+  int routeId = 1,
+  int? stationId,
+}) => ShuttleJourney(
+  scheduleId: scheduleId,
+  routeId: routeId,
+  originStationId: stationId,
+  routeName: '노선$routeId',
+  originArrivalTime: time,
+  destinationArrivalTime: '23:59:00',
+  originStopOrder: 2,
+  destinationStopOrder: 5,
+  durationMinutes: 20,
+  intermediateStopCount: 2,
+);
+
+ShuttleStopLive _live({
+  int routeId = 1,
+  int stationId = 20,
+  ShuttleStopBus? lastBus,
+  ShuttleStopPassedEstimate? passedEstimate,
+  ShuttleStopNotYet? notYet,
+  ShuttleStopApproaching? approaching,
+  ShuttleStopUpstreamNotYet? upstreamNotYet,
+  ShuttleStopSkipped? skipped,
+}) => ShuttleStopLive(
+  routeId: routeId,
+  stationId: stationId,
+  lastBus: lastBus,
+  passedEstimate: passedEstimate,
+  notYet: notYet,
+  approaching: approaching,
+  upstreamNotYet: upstreamNotYet,
+  skipped: skipped,
+);
+
+ShuttleStopPassedEstimate _passed(int hour, int minute, {bool rider = true}) =>
+    ShuttleStopPassedEstimate(
+      at: _today(hour, minute),
+      fromStationId: 30,
+      seenAt: _today(hour, minute + 10),
+      rider: rider,
+    );
+
+/// 제보 요청을 기록하는 서비스. [submitStatus]가 0이면 연결 실패로 본다.
+class _FakeServer {
+  _FakeServer({this.submitStatus = 200});
+
+  int submitStatus;
+  final posts = <Map<String, dynamic>>[];
+  final deletes = <String>[];
+
+  http.Client get client => MockClient((request) async {
+    if (request.method == 'POST') {
+      if (submitStatus == 0) throw http.ClientException('down');
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      posts.add(body);
+      if (submitStatus != 200) {
+        return http.Response(
+          jsonEncode({
+            'detail': {'code': 'NO_RUN_NEARBY', 'message': '없어요'},
+          }),
+          submitStatus,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'client_report_id': body['client_report_id'],
+          'report_ids': [1],
+          'route_ids': body['route_ids'],
+        }),
+        200,
+      );
+    }
+    if (request.method == 'DELETE') {
+      deletes.add(request.url.pathSegments.last);
+      return http.Response('', 204);
+    }
+    return http.Response(
+      jsonEncode({'date': 'x', 'enabled': true, 'items': []}),
+      200,
+    );
+  });
+}
 
 void main() {
   group('isWithinReportRadius', () {
@@ -111,75 +200,14 @@ void main() {
     });
   });
 
-  group('defaultReportStopIndex', () {
-    test('waiting picks stop closest to now', () {
-      expect(
-        defaultReportStopIndex(
-          stops: _stops,
-          mode: ShuttleDelayReportMode.waiting,
-          now: _today(8, 43),
-        ),
-        1,
-      );
-      expect(
-        defaultReportStopIndex(
-          stops: _stops,
-          mode: ShuttleDelayReportMode.waiting,
-          now: _today(7, 0),
-        ),
-        0,
-      );
-    });
-
-    test('riding picks stop after my last report on this run', () {
-      final reports = [
-        _mine(stopOrder: 1, at: _today(8, 31)),
-        _mine(stopOrder: 2, at: _today(8, 46)),
-        // 다른 회차 제보는 무시
-        _mine(stopOrder: 3, at: _today(8, 50), scheduleId: 99),
-      ];
-      expect(
-        defaultReportStopIndex(
-          stops: _stops,
-          mode: ShuttleDelayReportMode.riding,
-          now: _today(8, 47),
-          myReports: reports,
-          scheduleId: 7,
-          routeId: 1,
-        ),
-        2,
-      );
-    });
-
-    test('riding without reports falls back to closest stop', () {
-      expect(
-        defaultReportStopIndex(
-          stops: _stops,
-          mode: ShuttleDelayReportMode.riding,
-          now: _today(8, 59),
-        ),
-        2,
-      );
-    });
-  });
-
-  group('report window and server offset', () {
-    test('opens 5 minutes before first stop until 60 after last', () {
-      expect(isReportWindowOpen(_stops, _today(8, 24)), isFalse);
-      expect(isReportWindowOpen(_stops, _today(8, 25)), isTrue);
-      expect(isReportWindowOpen(_stops, _today(10, 0)), isTrue);
-      expect(isReportWindowOpen(_stops, _today(10, 1)), isFalse);
-      expect(isReportWindowOpen(const [], _today(8, 30)), isFalse);
-    });
-
-    test('confirmed delay extends the window', () {
+  group('run finish and server offset', () {
+    test('confirmed delay extends the run', () {
       const run = ShuttleRunDelay(
         scheduleId: 7,
         status: ShuttleRunDelayStatus.delayed,
         delayMinutes: 10,
         confirmed: true,
       );
-      expect(isReportWindowOpen(_stops, _today(10, 5), run: run), isTrue);
       expect(isRunFinished(_stops, _today(9, 5), run: run), isFalse);
       expect(isRunFinished(_stops, _today(9, 11), run: run), isTrue);
     });
@@ -250,59 +278,129 @@ void main() {
     test('submit logs analytics without route, station or time', () async {
       SharedPreferences.setMockInitialValues({});
       final events = <(String, Map<String, Object>)>[];
+      final server = _FakeServer();
       final service = ShuttleDelayService(
         repository: ShuttleDelayRepository(
           baseUrl: 'https://example.com',
-          client: MockClient((request) async {
-            if (request.method == 'POST') {
-              return http.Response(
-                jsonEncode({'matched_schedule_id': 7, 'ambiguous': false}),
-                200,
-              );
-            }
-            return http.Response(
-              jsonEncode({'date': 'x', 'enabled': true, 'items': []}),
-              200,
-            );
-          }),
+          client: server.client,
         ),
         analytics: (name, params) => events.add((name, params)),
         deviceId: () async => 'id',
+        clock: () => _today(8, 50),
       );
 
       final result = await service.submit(
-        routeId: 1,
+        routeIds: [1, 2],
         stationId: 20,
-        stopOrder: 2,
-        type: ShuttleDelayReportType.arrived,
+        stopOrders: {1: 2, 2: 4},
+        type: ShuttleDelayReportType.notYet,
         mode: ShuttleDelayReportMode.waiting,
-        hintScheduleId: 7,
+        waitedMinutes: 10,
+        pressedAt: _today(8, 50).subtract(const Duration(seconds: 8)),
+        source: 'wait_bar',
       );
 
-      expect(result.matchedScheduleId, 7);
+      expect(result.queued, isFalse);
+      expect(result.routeIds, [1, 2]);
+      expect(server.posts.single['elapsed_seconds'], 8);
+      expect(server.posts.single['client_report_id'], result.clientReportId);
       expect(events.single.$1, 'shuttle_delay_submit');
       expect(events.single.$2, {
-        'type': 'ARRIVED',
+        'type': 'NOT_YET',
         'mode': 'WAITING',
+        'source': 'wait_bar',
         'result_code': 'OK',
       });
-      expect(service.myReports.single.stopOrder, 2);
+      // 노선마다 기록하고, 누른 시각으로 남긴다.
+      expect(service.myReports.map((e) => (e.routeId, e.stopOrder)), [
+        (1, 2),
+        (2, 4),
+      ]);
+      expect(
+        service.myReports.first.reportedAt,
+        _today(8, 50).subtract(const Duration(seconds: 8)),
+      );
+      expect(service.myReports.first.waitedMinutes, 10);
+    });
+
+    test('연결이 안 되면 기기에 두고 같은 ID로 다시 보낸다', () async {
+      SharedPreferences.setMockInitialValues({});
+      final server = _FakeServer(submitStatus: 0);
+      var clock = _today(8, 50);
+      final service = ShuttleDelayService(
+        repository: ShuttleDelayRepository(
+          baseUrl: 'https://example.com',
+          client: server.client,
+        ),
+        analytics: (_, _) {},
+        deviceId: () async => 'id',
+        clock: () => clock,
+      );
+
+      final result = await service.submit(
+        routeIds: [1],
+        stationId: 20,
+        type: ShuttleDelayReportType.arrived,
+        mode: ShuttleDelayReportMode.riding,
+      );
+      expect(result.queued, isTrue);
+      expect(service.isPending(result.clientReportId), isTrue);
+      // 다시 보내는 동안에도 탑승 중 다음 정류장이 넘어가도록 기록해 둔다.
+      expect(service.myReports.single.clientReportId, result.clientReportId);
+
+      server.submitStatus = 200;
+      clock = clock.add(const Duration(seconds: 20));
+      service.didChangeAppLifecycleState(AppLifecycleState.paused);
+      service.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(server.posts.single['client_report_id'], result.clientReportId);
+      expect(server.posts.single['elapsed_seconds'], 20);
+      expect(service.isPending(result.clientReportId), isFalse);
+    });
+
+    test('취소하면 서버에 지우고 내 기록과 탑승 중을 지운다', () async {
+      SharedPreferences.setMockInitialValues({});
+      final server = _FakeServer();
+      final events = <(String, Map<String, Object>)>[];
+      final service = ShuttleDelayService(
+        repository: ShuttleDelayRepository(
+          baseUrl: 'https://example.com',
+          client: server.client,
+        ),
+        analytics: (name, params) => events.add((name, params)),
+        deviceId: () async => 'id',
+        clock: () => _today(8, 50),
+      );
+      final result = await service.submit(
+        routeIds: [1],
+        stationId: 20,
+        stopOrders: {1: 2},
+        type: ShuttleDelayReportType.arrived,
+        mode: ShuttleDelayReportMode.riding,
+      );
+      service.startRiding(
+        routeId: 1,
+        scheduleId: 7,
+        stops: _stops,
+        boardingIndex: 1,
+        boardReportId: result.clientReportId,
+      );
+      expect(service.undoableReport()?.clientReportId, result.clientReportId);
+
+      await service.withdraw(result.clientReportId);
+
+      expect(server.deletes, [result.clientReportId]);
+      expect(service.myReports, isEmpty);
+      expect(service.ridingSession.value, isNull);
+      expect(events.last.$1, 'shuttle_delay_undo');
+      expect(events.last.$2, {'type': 'ARRIVED', 'result_code': 'OK'});
     });
   });
 
-  group('notYetButtonState', () {
-    test('disabled before schedule time', () {
-      expect(
-        notYetButtonState(scheduledTime: '08:45:00', now: _today(8, 44)),
-        NotYetButtonState.beforeSchedule,
-      );
-      expect(
-        notYetButtonState(scheduledTime: '08:45:00', now: _today(8, 45)),
-        NotYetButtonState.enabled,
-      );
-    });
-
-    test('locked for 20 minutes after my report', () {
+  group('recentRepeatReport', () {
+    test('같은 정류장 같은 종류는 5분 동안 막는다', () {
       final reports = [
         _mine(
           stopOrder: 2,
@@ -317,16 +415,8 @@ void main() {
         type: ShuttleDelayReportType.notYet,
         now: now,
       );
-
-      expect(
-        notYetButtonState(
-          scheduledTime: '08:45:00',
-          now: _today(9, 9),
-          recentReport: recent(_today(9, 9)),
-        ),
-        NotYetButtonState.alreadyReported,
-      );
-      expect(recent(_today(9, 10)), isNull);
+      expect(recent(_today(8, 54)), isNotNull);
+      expect(recent(_today(8, 55)), isNull);
       // 다른 종류 제보는 막지 않는다.
       expect(
         recentRepeatReport(
@@ -334,7 +424,479 @@ void main() {
           routeId: 1,
           stationId: 20,
           type: ShuttleDelayReportType.passedBy,
-          now: _today(8, 55),
+          now: _today(8, 52),
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('waitingJourneys', () {
+    final journeys = [
+      _journey(1, '08:20:00'),
+      _journey(2, '08:40:00'),
+      _journey(3, '09:00:00'),
+    ];
+
+    test('승차 예정 10분 전부터 30분 뒤까지', () {
+      List<int> ids(DateTime now) =>
+          waitingJourneys(journeys, now).map((e) => e.scheduleId).toList();
+      expect(ids(_today(8, 9)), isEmpty);
+      expect(ids(_today(8, 10)), [1]);
+      expect(ids(_today(8, 45)), [1, 2]);
+      expect(ids(_today(8, 50)), [1, 2, 3]);
+      expect(ids(_today(8, 51)), [2, 3]);
+      expect(ids(_today(9, 31)), isEmpty);
+    });
+
+    test('관리자 결행 회차는 빼고, 확정 지연만큼 늦춘다', () {
+      const cancelled = ShuttleRunDelay(
+        scheduleId: 2,
+        status: ShuttleRunDelayStatus.cancelled,
+      );
+      expect(
+        waitingJourneys(
+          journeys,
+          _today(8, 45),
+          delays: {2: cancelled},
+        ).map((e) => e.scheduleId),
+        [1],
+      );
+      const late = ShuttleRunDelay(
+        scheduleId: 1,
+        status: ShuttleRunDelayStatus.delayed,
+        confirmed: true,
+        delayMinutes: 10,
+        stopDelays: [ShuttleStopDelay(stopOrder: 2, delayMinutes: 10)],
+      );
+      expect(
+        waitingJourneys(
+          journeys,
+          _today(8, 59),
+          delays: {1: late},
+        ).map((e) => e.scheduleId),
+        [1, 2, 3],
+      );
+    });
+
+    test('안 와요는 승차 예정이 지난 회차가 있을 때만', () {
+      final waiting = waitingJourneys(journeys, _today(8, 12));
+      expect(canReportNotYet(waiting, _today(8, 12)), isFalse);
+      expect(canReportNotYet(waiting, _today(8, 20)), isTrue);
+    });
+
+    test('노선은 순서대로 한 번씩', () {
+      expect(
+        waitingRouteIds([
+          _journey(1, '08:20:00', routeId: 4),
+          _journey(2, '08:22:00', routeId: 2),
+          _journey(3, '08:30:00', routeId: 4),
+        ]),
+        [4, 2],
+      );
+    });
+
+    test('노선별 승차 정류장은 회차 것, 없으면 검색한 정류장', () {
+      expect(
+        waitingRouteStations([
+          _journey(1, '08:20:00', routeId: 4, stationId: 21),
+          _journey(2, '08:22:00', routeId: 2),
+          _journey(3, '08:30:00', routeId: 4, stationId: 22),
+        ], 20),
+        {4: 21, 2: 20},
+      );
+    });
+  });
+
+  group('mergeStopLive', () {
+    test('마지막 버스는 가장 최근, 안 와요는 그 뒤 것만, 예상은 가장 이른 것', () {
+      final merged = mergeStopLive([
+        _live(
+          routeId: 1,
+          lastBus: ShuttleStopBus(at: _today(8, 41)),
+          approaching: ShuttleStopApproaching(
+            fromStationId: 10,
+            seenAt: _today(8, 50),
+            eta: _today(8, 58),
+          ),
+        ),
+        _live(
+          routeId: 2,
+          lastBus: ShuttleStopBus(at: _today(8, 30)),
+          notYet: ShuttleStopNotYet(
+            since: _today(8, 35),
+            count: 2,
+            asOf: _today(8, 52),
+          ),
+          approaching: ShuttleStopApproaching(
+            fromStationId: 11,
+            seenAt: _today(8, 49),
+            eta: _today(8, 55),
+          ),
+        ),
+        _live(
+          routeId: 3,
+          notYet: ShuttleStopNotYet(
+            since: _today(8, 36),
+            count: 1,
+            asOf: _today(8, 40),
+          ),
+        ),
+        null,
+      ]);
+      expect(merged.lastBus!.at, _today(8, 41));
+      expect(merged.lastBusRouteId, 1);
+      // 08:41 버스 뒤로도 안 왔다는 제보만 남고, since는 그 버스 뒤로 당겨진다.
+      expect(merged.notYet!.since, _today(8, 41));
+      expect(merged.notYet!.count, 2);
+      expect(merged.approaching!.eta, _today(8, 55));
+      expect(merged.approachingRouteId, 2);
+    });
+
+    test('뒤 정류장 제보로 짐작한 통과도 안 와요 기준이 되고, 앞 정류장 알림은 가장 이른 것', () {
+      final merged = mergeStopLive([
+        _live(
+          routeId: 1,
+          lastBus: ShuttleStopBus(at: _today(8, 30)),
+          notYet: ShuttleStopNotYet(
+            since: _today(8, 40),
+            count: 2,
+            asOf: _today(8, 52),
+          ),
+          upstreamNotYet: ShuttleStopUpstreamNotYet(
+            stationId: 11,
+            since: _today(8, 47),
+            count: 1,
+            asOf: _today(8, 50),
+          ),
+        ),
+        _live(
+          routeId: 2,
+          // 다른 노선 버스가 08:45쯤 지나갔다.
+          passedEstimate: _passed(8, 45),
+          notYet: ShuttleStopNotYet(
+            since: _today(8, 41),
+            count: 3,
+            asOf: _today(8, 44),
+          ),
+          upstreamNotYet: ShuttleStopUpstreamNotYet(
+            stationId: 12,
+            since: _today(8, 43),
+            count: 2,
+            asOf: _today(8, 51),
+          ),
+        ),
+      ]);
+      expect(merged.passedEstimate!.at, _today(8, 45));
+      // 08:44 제보는 그 버스 전이라 빠지고, 남은 제보의 since는 08:45로 잘린다.
+      expect(merged.notYet!.since, _today(8, 45));
+      expect(merged.notYet!.count, 2);
+      expect(merged.upstreamNotYet!.stationId, 12);
+
+      // 마지막 버스보다 이른 통과 짐작은 쓰지 않는다.
+      final older = mergeStopLive([
+        _live(
+          lastBus: ShuttleStopBus(at: _today(8, 50)),
+          passedEstimate: _passed(8, 45),
+        ),
+      ]);
+      expect(older.passedEstimate, isNull);
+    });
+
+    test('비어 있으면 isEmpty', () {
+      expect(mergeStopLive(const []).isEmpty, isTrue);
+    });
+  });
+
+  group('stopLiveHeadline', () {
+    String name(int id) => '정류장$id';
+
+    StopLiveLine? headline(
+      MergedStopLive live,
+      DateTime now, {
+      DateTime? next,
+    }) => stopLiveHeadline(
+      live,
+      now: now,
+      stationName: name,
+      nextScheduled: next,
+    );
+
+    test('앞 정류장 통과가 가장 먼저이고, 탑승자면 진하게', () {
+      final live = MergedStopLive(
+        approaching: ShuttleStopApproaching(
+          fromStationId: 10,
+          seenAt: _today(8, 50),
+          eta: _today(8, 54),
+          rider: true,
+        ),
+        notYet: ShuttleStopNotYet(
+          since: _today(8, 40),
+          count: 2,
+          asOf: _today(8, 51),
+        ),
+      );
+      expect(
+        headline(live, _today(8, 51)),
+        const StopLiveLine('정류장10 08:50 지남 → 약 08:54 (탑승자)', strong: true),
+      );
+      // 예상이 3분 넘게 지나면 흐리게
+      expect(
+        headline(MergedStopLive(approaching: live.approaching), _today(8, 58)),
+        const StopLiveLine('정류장10 08:50 지남 · 약 08:54 예상이었어요 (탑승자)'),
+      );
+    });
+
+    test('예상이 지난 뒤 안 왔다는 제보가 들어오면 그 제보를 앞세운다', () {
+      final live = MergedStopLive(
+        approaching: ShuttleStopApproaching(
+          fromStationId: 10,
+          seenAt: _today(8, 50),
+          eta: _today(8, 54),
+          rider: true,
+        ),
+        notYet: ShuttleStopNotYet(
+          since: _today(8, 45),
+          count: 2,
+          asOf: _today(8, 58),
+        ),
+      );
+      expect(
+        headline(live, _today(8, 58)),
+        const StopLiveLine(
+          '약 08:54 예상이 지났어요 · 그 뒤 안 왔다는 제보 2명 · 13분째',
+          strong: true,
+        ),
+      );
+    });
+
+    test('뒤 정류장 제보로 짐작한 통과', () {
+      expect(
+        headline(
+          MergedStopLive(
+            lastBus: ShuttleStopBus(at: _today(8, 30)),
+            passedEstimate: _passed(8, 42),
+            notYet: ShuttleStopNotYet(
+              since: _today(8, 42),
+              count: 1,
+              asOf: _today(8, 50),
+            ),
+          ),
+          _today(8, 50),
+        ),
+        const StopLiveLine('08:42쯤 지나갔을 수 있어요 · 그 뒤 안 왔다는 제보 1명 · 8분째'),
+      );
+      expect(
+        headline(MergedStopLive(passedEstimate: _passed(8, 42)), _today(8, 50)),
+        const StopLiveLine('08:42쯤 지나갔을 수 있어요 · 정류장30 탑승자 기준', strong: true),
+      );
+      expect(
+        headline(
+          MergedStopLive(passedEstimate: _passed(8, 42, rider: false)),
+          _today(8, 50),
+        ),
+        const StopLiveLine('08:42쯤 지나갔을 수 있어요 · 정류장30 제보 기준'),
+      );
+    });
+
+    test('앞 정류장 안 와요는 시각 없이 알림만, 마지막 버스보다 먼저', () {
+      final live = MergedStopLive(
+        lastBus: ShuttleStopBus(at: _today(8, 20)),
+        upstreamNotYet: ShuttleStopUpstreamNotYet(
+          stationId: 11,
+          since: _today(8, 38),
+          count: 2,
+          asOf: _today(8, 49),
+        ),
+      );
+      expect(
+        headline(live, _today(8, 50), next: _today(8, 52)),
+        const StopLiveLine('앞 정류장 정류장11 · 안 왔다는 제보 2명 · 12분째', strong: true),
+      );
+    });
+
+    test('안 왔다는 제보는 n분째, 오래됐으면 기준 시각', () {
+      final live = MergedStopLive(
+        lastBus: ShuttleStopBus(at: _today(8, 41)),
+        notYet: ShuttleStopNotYet(
+          since: _today(8, 41),
+          count: 2,
+          asOf: _today(8, 52),
+        ),
+      );
+      expect(
+        headline(live, _today(8, 53)),
+        const StopLiveLine(
+          '마지막 버스 08:41 · 그 뒤 안 왔다는 제보 2명 · 12분째',
+          strong: true,
+        ),
+      );
+      expect(
+        headline(live, _today(8, 56))?.text,
+        '마지막 버스 08:41 · 그 뒤 안 왔다는 제보 2명 · 08:52 기준',
+      );
+      final single = MergedStopLive(
+        notYet: ShuttleStopNotYet(
+          since: _today(8, 45),
+          count: 1,
+          asOf: _today(8, 52),
+        ),
+      );
+      expect(
+        headline(single, _today(8, 52)),
+        const StopLiveLine('안 왔다는 제보 1명 · 7분째'),
+      );
+    });
+
+    test('직행, 마지막 버스, 다음 예정 순서', () {
+      expect(
+        headline(
+          MergedStopLive(
+            lastBus: ShuttleStopBus(at: _today(8, 30)),
+            skipped: ShuttleStopSkipped(at: _today(8, 47)),
+          ),
+          _today(8, 50),
+        ),
+        const StopLiveLine('08:47쯤 만차로 안 서고 지나갔어요', strong: true),
+      );
+      expect(
+        headline(
+          MergedStopLive(lastBus: ShuttleStopBus(at: _today(8, 41))),
+          _today(8, 50),
+        ),
+        const StopLiveLine('마지막 버스 08:41 (제보 1명)'),
+      );
+      expect(
+        headline(
+          MergedStopLive(
+            lastBus: ShuttleStopBus(
+              at: _today(8, 41),
+              reporters: 3,
+              full: true,
+            ),
+          ),
+          _today(8, 50),
+        ),
+        const StopLiveLine('마지막 버스 08:41 (3명) · 만차', strong: true),
+      );
+      expect(
+        headline(const MergedStopLive(), _today(8, 50), next: _today(8, 53)),
+        const StopLiveLine('다음 버스 08:53 예정'),
+      );
+      expect(headline(const MergedStopLive(), _today(8, 50)), isNull);
+    });
+  });
+
+  group('stopLiveSummaryLine', () {
+    String name(int id) => '정류장$id';
+
+    test('정류장 이름을 앞에 붙이고 안 왔다는 제보가 가장 먼저', () {
+      final now = _today(8, 53);
+      expect(
+        stopLiveSummaryLine(
+          _live(
+            lastBus: ShuttleStopBus(at: _today(8, 30)),
+            notYet: ShuttleStopNotYet(
+              since: _today(8, 41),
+              count: 2,
+              asOf: _today(8, 52),
+            ),
+          ),
+          now: now,
+          name: '천안역',
+          stationName: name,
+        ),
+        const StopLiveLine('천안역 안 왔다는 제보 2명 · 12분째', strong: true),
+      );
+      expect(
+        stopLiveSummaryLine(
+          _live(
+            lastBus: ShuttleStopBus(at: _today(8, 30)),
+            passedEstimate: _passed(8, 42),
+          ),
+          now: now,
+          name: '천안역',
+          stationName: name,
+        ),
+        const StopLiveLine('천안역 08:42쯤 지난 듯 (추정)'),
+      );
+      expect(
+        stopLiveSummaryLine(
+          _live(lastBus: ShuttleStopBus(at: _today(8, 50), rider: true)),
+          now: now,
+          name: '천안역',
+          stationName: name,
+        ),
+        const StopLiveLine('천안역 08:50 지남 (탑승자)', strong: true),
+      );
+      expect(
+        stopLiveSummaryLine(
+          _live(
+            approaching: ShuttleStopApproaching(
+              fromStationId: 10,
+              seenAt: _today(8, 50),
+              eta: _today(8, 56),
+            ),
+          ),
+          now: now,
+          name: '천안역',
+          stationName: name,
+        ),
+        const StopLiveLine('천안역 약 08:56 도착 예상 (제보 1명)'),
+      );
+    });
+  });
+
+  group('reportedNotComeCount', () {
+    final live = MergedStopLive(
+      notYet: ShuttleStopNotYet(
+        since: _today(8, 36),
+        count: 2,
+        asOf: _today(8, 50),
+      ),
+    );
+
+    test('승차 예정이 지났고 예정보다 3분 넘게 먼저부터 안 왔을 때만', () {
+      // 예정 2분 전부터 기다렸으면 버스가 조금 일찍 떠났을 수 있다.
+      expect(
+        reportedNotComeCount(
+          boardingTime: _today(8, 38),
+          live: live,
+          now: _today(8, 50),
+        ),
+        isNull,
+      );
+      expect(
+        reportedNotComeCount(
+          boardingTime: _today(8, 40),
+          live: live,
+          now: _today(8, 50),
+        ),
+        2,
+      );
+      // 예정 전
+      expect(
+        reportedNotComeCount(
+          boardingTime: _today(8, 55),
+          live: live,
+          now: _today(8, 50),
+        ),
+        isNull,
+      );
+      // 예정 뒤부터 기다린 사람의 제보는 이 회차가 안 왔다는 뜻이 아니다.
+      expect(
+        reportedNotComeCount(
+          boardingTime: _today(8, 30),
+          live: live,
+          now: _today(8, 50),
+        ),
+        isNull,
+      );
+      expect(
+        reportedNotComeCount(
+          boardingTime: _today(8, 40),
+          live: const MergedStopLive(),
+          now: _today(8, 50),
         ),
         isNull,
       );
@@ -411,272 +973,6 @@ void main() {
     });
   });
 
-  group('shuttleDelayResultMessage', () {
-    String? label(int id) => {7: '08:30', 8: '08:45'}[id];
-
-    test('matched opened run', () {
-      expect(
-        shuttleDelayResultMessage(
-          matchedScheduleId: 7,
-          ambiguous: false,
-          openedScheduleId: 7,
-          scheduleLabel: label,
-        ),
-        '08:30 회차로 반영했어요',
-      );
-    });
-
-    test('matched other run', () {
-      expect(
-        shuttleDelayResultMessage(
-          matchedScheduleId: 8,
-          ambiguous: false,
-          openedScheduleId: 7,
-          scheduleLabel: label,
-        ),
-        '열어 둔 회차가 아니라 08:45 회차로 반영했어요',
-      );
-    });
-
-    test('ambiguous', () {
-      expect(
-        shuttleDelayResultMessage(
-          matchedScheduleId: null,
-          ambiguous: true,
-          openedScheduleId: 7,
-        ),
-        contains('회차를 특정하지 못했어요'),
-      );
-    });
-  });
-  group('selectableReportStopIndexes', () {
-    test('범위가 없으면 모든 정류장을 고를 수 있다', () {
-      for (final mode in ShuttleDelayReportMode.values) {
-        expect(selectableReportStopIndexes(stopCount: 4, mode: mode), [
-          0,
-          1,
-          2,
-          3,
-        ]);
-      }
-    });
-
-    test('여정 화면에서 대기는 승차 정류장만 고른다', () {
-      expect(
-        selectableReportStopIndexes(
-          stopCount: 7,
-          mode: ShuttleDelayReportMode.waiting,
-          range: (boarding: 2, alighting: 5),
-        ),
-        [2],
-      );
-    });
-
-    test('여정 화면에서 탑승은 승차~하차 구간만 고른다', () {
-      expect(
-        selectableReportStopIndexes(
-          stopCount: 7,
-          mode: ShuttleDelayReportMode.riding,
-          range: (boarding: 2, alighting: 5),
-        ),
-        [2, 3, 4, 5],
-      );
-    });
-
-    test('범위가 목록과 맞지 않으면 전체로 되돌린다', () {
-      for (final range in [
-        (boarding: -1, alighting: 3),
-        (boarding: 3, alighting: 2),
-        (boarding: 1, alighting: 9),
-      ]) {
-        expect(
-          selectableReportStopIndexes(
-            stopCount: 4,
-            mode: ShuttleDelayReportMode.riding,
-            range: range,
-          ),
-          [0, 1, 2, 3],
-        );
-      }
-    });
-
-    test('기본 위치가 범위 밖이면 가장 가까운 정류장으로 옮긴다', () {
-      expect(clampToSelectableIndex(0, [2, 3, 4]), 2);
-      expect(clampToSelectableIndex(6, [2, 3, 4]), 4);
-      expect(clampToSelectableIndex(3, [2, 3, 4]), 3);
-      expect(clampToSelectableIndex(1, const []), 1);
-    });
-  });
-  group('boardingReportPhase', () {
-    BoardingReportPhase phase(
-      DateTime now, {
-      ShuttleRunDelay? run,
-      List<MyShuttleDelayReport> mine = const [],
-    }) => boardingReportPhase(
-      boardingTime: _today(8, 30),
-      now: now,
-      routeId: 1,
-      scheduleId: 7,
-      boardingStopOrder: 2,
-      run: run,
-      myReports: mine,
-    );
-
-    test('승차 5분 전부터 예정 시각까지는 도착 제보만 받는다', () {
-      expect(phase(_today(8, 20)), BoardingReportPhase.none);
-      expect(phase(_today(8, 26)), BoardingReportPhase.beforeDeparture);
-    });
-
-    test('예정 시각이 지나도 15분 동안은 도착 확인 전으로 본다', () {
-      expect(phase(_today(8, 35)), BoardingReportPhase.awaiting);
-      expect(phase(_today(8, 44)), BoardingReportPhase.awaiting);
-      expect(phase(_today(8, 46)), BoardingReportPhase.none);
-    });
-
-    test('내 정류장이나 앞 정류장에 아직 안 왔다는 제보가 있으면 30분까지 기다린다', () {
-      for (final stopOrder in [1, 2]) {
-        final run = ShuttleRunDelay(
-          scheduleId: 7,
-          status: ShuttleRunDelayStatus.notYet,
-          notYet: ShuttleNotYet(
-            count: 2,
-            stops: [ShuttleNotYetStop(stopOrder: stopOrder, count: 2)],
-          ),
-        );
-        expect(phase(_today(8, 50), run: run), BoardingReportPhase.awaiting);
-        expect(phase(_today(9, 1), run: run), BoardingReportPhase.none);
-      }
-    });
-
-    test('뒤 정류장의 아직 안 왔다는 제보는 기다리는 시간을 늘리지 않는다', () {
-      const run = ShuttleRunDelay(
-        scheduleId: 7,
-        status: ShuttleRunDelayStatus.notYet,
-        notYet: ShuttleNotYet(
-          count: 2,
-          stops: [ShuttleNotYetStop(stopOrder: 3, count: 2)],
-        ),
-      );
-      expect(phase(_today(8, 44), run: run), BoardingReportPhase.awaiting);
-      expect(phase(_today(8, 50), run: run), BoardingReportPhase.none);
-    });
-
-    test('관리자 결행 회차는 바로 제보를 보여 주지 않는다', () {
-      const run = ShuttleRunDelay(
-        scheduleId: 7,
-        status: ShuttleRunDelayStatus.cancelled,
-      );
-      expect(phase(_today(8, 35), run: run), BoardingReportPhase.none);
-    });
-
-    test('내가 승차 정류장이나 그 뒤 도착을 알렸으면 끝난다', () {
-      expect(
-        phase(_today(8, 35), mine: [_mine(stopOrder: 2, at: _today(8, 33))]),
-        BoardingReportPhase.none,
-      );
-      expect(
-        phase(_today(8, 35), mine: [_mine(stopOrder: 3, at: _today(8, 34))]),
-        BoardingReportPhase.none,
-      );
-      // 앞 정류장 제보는 내 정류장 도착이 아니다.
-      expect(
-        phase(_today(8, 35), mine: [_mine(stopOrder: 1, at: _today(8, 31))]),
-        BoardingReportPhase.awaiting,
-      );
-    });
-  });
-
-  group('shouldAskBoarded', () {
-    MyShuttleDelayReport waitingArrival(int stopOrder, DateTime at) =>
-        MyShuttleDelayReport(
-          routeId: 1,
-          stationId: 20,
-          stopOrder: stopOrder,
-          scheduleId: 7,
-          type: ShuttleDelayReportType.arrived,
-          mode: ShuttleDelayReportMode.waiting,
-          reportedAt: at,
-        );
-
-    bool ask(DateTime now, List<MyShuttleDelayReport> mine) => shouldAskBoarded(
-      now: now,
-      routeId: 1,
-      scheduleId: 7,
-      boardingStopOrder: 2,
-      myReports: mine,
-    );
-
-    test('승차 정류장 도착을 알린 뒤 20분 동안 묻는다', () {
-      final mine = [waitingArrival(2, _today(8, 32))];
-      expect(ask(_today(8, 34), mine), isTrue);
-      expect(ask(_today(8, 53), mine), isFalse);
-    });
-
-    test('다른 정류장이나 탑승 모드 제보로는 묻지 않는다', () {
-      expect(ask(_today(8, 34), [waitingArrival(3, _today(8, 32))]), isFalse);
-      expect(
-        ask(_today(8, 34), [_mine(stopOrder: 2, at: _today(8, 32))]),
-        isFalse,
-      );
-    });
-  });
-
-  group('inferReportMode', () {
-    ShuttleDelayReportMode infer(
-      List<MyShuttleDelayReport> mine, {
-      int? boardingStopOrder,
-      bool riding = false,
-      int scheduleId = 7,
-    }) => inferReportMode(
-      now: _today(9, 0),
-      routeId: 1,
-      scheduleId: scheduleId,
-      myReports: mine,
-      boardingStopOrder: boardingStopOrder,
-      ridingThisRun: riding,
-    );
-
-    test('흔적이 없으면 기다려요', () {
-      expect(infer(const []), ShuttleDelayReportMode.waiting);
-    });
-
-    test('탑승 중 표시나 최근 탑승 제보가 있으면 타고 있어요', () {
-      expect(infer(const [], riding: true), ShuttleDelayReportMode.riding);
-      expect(
-        infer([_mine(stopOrder: 2, at: _today(8, 40))]),
-        ShuttleDelayReportMode.riding,
-      );
-    });
-
-    test('여정의 승차 정류장 도착을 알렸으면 타고 있어요', () {
-      final mine = [
-        MyShuttleDelayReport(
-          routeId: 1,
-          stationId: 20,
-          stopOrder: 2,
-          scheduleId: 7,
-          type: ShuttleDelayReportType.arrived,
-          mode: ShuttleDelayReportMode.waiting,
-          reportedAt: _today(8, 40),
-        ),
-      ];
-      expect(infer(mine, boardingStopOrder: 2), ShuttleDelayReportMode.riding);
-      // 여정이 아니면(승차 정류장을 모르면) 구경만 했을 수도 있다.
-      expect(infer(mine), ShuttleDelayReportMode.waiting);
-    });
-
-    test('오래된 제보나 다른 회차 제보는 보지 않는다', () {
-      expect(
-        infer([_mine(stopOrder: 2, at: _today(7, 0))]),
-        ShuttleDelayReportMode.waiting,
-      );
-      expect(
-        infer([_mine(stopOrder: 2, at: _today(8, 40))], scheduleId: 8),
-        ShuttleDelayReportMode.waiting,
-      );
-    });
-  });
-
   group('ridingNextStopIndex', () {
     final stops = [
       _stop(1, '08:30:00'),
@@ -686,19 +982,32 @@ void main() {
       _stop(5, '09:03:00'),
     ];
 
-    int? next(List<MyShuttleDelayReport> mine, {DateTime? since}) =>
-        ridingNextStopIndex(
-          stops: stops,
-          boardingIndex: 1,
-          alightingIndex: 3,
-          routeId: 1,
-          scheduleId: 7,
-          myReports: mine,
-          since: since,
-        );
+    int? next(
+      List<MyShuttleDelayReport> mine, {
+      DateTime? since,
+      bool origin = false,
+    }) => ridingNextStopIndex(
+      stops: stops,
+      boardingIndex: 1,
+      alightingIndex: 3,
+      routeId: 1,
+      scheduleId: 7,
+      myReports: mine,
+      since: since,
+      boardedAtOrigin: origin,
+    );
 
     test('아직 지난 정류장이 없으면 승차 다음 정류장', () {
       expect(next(const []), 2);
+    });
+
+    test('기점에서 탔으면 승차 정류장 출발부터', () {
+      expect(next(const [], origin: true), 1);
+      expect(next([_mine(stopOrder: 2, at: _today(8, 44))], origin: true), 2);
+    });
+
+    test('만차라 못 탄 제보는 지난 것으로 보지 않는다', () {
+      expect(next([_mine(stopOrder: 3, at: _today(8, 49), full: true)]), 2);
     });
 
     test('마지막으로 지난 정류장의 다음으로 넘어간다', () {
@@ -744,6 +1053,33 @@ void main() {
           scheduleId: 7,
         ),
         isNull,
+      );
+    });
+  });
+
+  group('ridingEtaLabel', () {
+    final stops = [
+      _stop(1, '08:30:00'),
+      _stop(2, '08:43:00'),
+      _stop(3, '08:48:00'),
+    ];
+
+    test('내 마지막 제보 + 시간표 소요', () {
+      expect(
+        ridingEtaLabel(
+          stops: stops,
+          nextIndex: 2,
+          lastPassed: _mine(stopOrder: 2, at: _today(8, 52)),
+        ),
+        '약 08:57',
+      );
+    });
+
+    test('제보가 없으면 시간표', () {
+      expect(ridingEtaLabel(stops: stops, nextIndex: 2), '08:48 예정');
+      expect(
+        ridingEtaLabel(stops: stops, nextIndex: 0, departure: true),
+        '08:30 출발 예정',
       );
     });
   });

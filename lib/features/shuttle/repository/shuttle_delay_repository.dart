@@ -46,14 +46,19 @@ class ShuttleDelayRepository {
   }
 
   /// 익명 제보. 위치는 보내지 않는다.
+  ///
+  /// [elapsed]는 버튼을 누른 뒤 지난 시간이다. 서버는 받은 시각에서 이만큼 뺀 시각을 관측 시각으로 쓴다.
+  /// 같은 [clientReportId]로 다시 보내면 서버는 한 번만 저장한다.
   Future<ShuttleDelayReportResult> submitReport({
     required String deviceId,
-    required int routeId,
+    required List<int> routeIds,
     required int stationId,
     required ShuttleDelayReportType type,
     required ShuttleDelayReportMode mode,
-    int? stopOrderHint,
-    int? hintScheduleId,
+    required String clientReportId,
+    int? waitedMinutes,
+    bool full = false,
+    Duration elapsed = Duration.zero,
   }) async {
     final response = await _send(
       () => _client.post(
@@ -64,12 +69,14 @@ class ShuttleDelayRepository {
           'X-Device-Id': deviceId,
         },
         body: jsonEncode({
-          'route_id': routeId,
+          'route_ids': routeIds,
           'station_id': stationId,
-          'stop_order_hint': stopOrderHint,
-          'hint_schedule_id': hintScheduleId,
           'report_type': type.code,
           'mode': mode.code,
+          'waited_minutes': ?waitedMinutes,
+          if (full) 'full': true,
+          'elapsed_seconds': elapsed.inSeconds.clamp(0, 600),
+          'client_report_id': clientReportId,
         }),
       ),
     );
@@ -77,6 +84,27 @@ class ShuttleDelayRepository {
       throw _toException(response);
     }
     return ShuttleDelayReportResult.fromJson(_decodeMap(response));
+  }
+
+  /// 방금 보낸 제보를 취소한다. 받은 지 2분이 지나면 서버가 거절한다.
+  Future<void> withdrawReport({
+    required String deviceId,
+    required String clientReportId,
+  }) async {
+    final response = await _send(
+      () => _client.delete(
+        Uri.parse(
+          '$baseUrl/shuttle/delay-reports/${Uri.encodeComponent(clientReportId)}',
+        ),
+        headers: {
+          'Accept': 'application/json; charset=utf-8',
+          'X-Device-Id': deviceId,
+        },
+      ),
+    );
+    if (response.statusCode != 204 && response.statusCode != 200) {
+      throw _toException(response);
+    }
   }
 
   void close() => _client.close();

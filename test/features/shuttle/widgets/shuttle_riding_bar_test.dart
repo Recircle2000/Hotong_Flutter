@@ -58,7 +58,6 @@ Future<void> _pump(
       home: Scaffold(
         body: const SizedBox.expand(),
         bottomNavigationBar: ShuttleRidingBar(
-          compact: true,
           service: service,
           locationChecker: checker,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -80,11 +79,20 @@ ShuttleDelayService _skipProneService(List<Map<String, dynamic>> posted) {
       baseUrl: 'https://example.com',
       client: MockClient((request) async {
         if (request.method == 'POST') {
-          posted.add(jsonDecode(request.body) as Map<String, dynamic>);
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          posted.add(body);
           return http.Response(
-            jsonEncode({'matched_schedule_id': 7, 'ambiguous': false}),
+            jsonEncode({
+              'client_report_id': body['client_report_id'],
+              'report_ids': [posted.length],
+              'route_ids': body['route_ids'],
+            }),
             200,
           );
+        }
+        if (request.method == 'DELETE') {
+          posted.add({'deleted': request.url.pathSegments.last});
+          return http.Response('', 204);
         }
         return http.Response(
           jsonEncode({
@@ -127,7 +135,7 @@ class _FakeChecker extends ShuttleReportLocationChecker {
 }
 
 void main() {
-  group('ShuttleRidingBar compact', () {
+  group('ShuttleRidingBar', () {
     testWidgets('다음 정류장과 예정 시각을 두 줄로 보이고 X로 끝낸다', (tester) async {
       final service = _service();
       service.startRiding(
@@ -286,6 +294,96 @@ void main() {
           .getSize(find.byKey(const ValueKey('shuttle-riding-bar')))
           .width;
       expect(width, lessThanOrEqualTo(560));
+    });
+
+    testWidgets('기점에서 탔으면 출발했어요부터 받는다', (tester) async {
+      final service = _service();
+      service.startRiding(
+        routeId: 1,
+        scheduleId: 7,
+        stops: _stops(),
+        boardingIndex: 0,
+        alightingIndex: 2,
+        boardedAtOrigin: true,
+      );
+      await _pump(tester, service);
+
+      expect(find.text('천안역 출발 전'), findsOneWidget);
+      expect(find.text('출발했어요'), findsOneWidget);
+      expect(
+        find.text('탑승 중 · 08:30 출발 예정', findRichText: true),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('보낸 뒤 2분은 닫기 대신 취소, 탔어요를 취소하면 탑승 중도 끝난다', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final posted = <Map<String, dynamic>>[];
+      final service = _skipProneService(posted);
+      service.skipProneStops.clear();
+      // 천안터미널에서 탔다고 알린 뒤 탑승 중을 시작한다.
+      late ShuttleSubmitResult boarded;
+      await tester.runAsync(() async {
+        boarded = await service.submit(
+          routeIds: [1],
+          stationId: 2,
+          stopOrders: {1: 2},
+          type: ShuttleDelayReportType.arrived,
+          mode: ShuttleDelayReportMode.riding,
+        );
+      });
+      service.startRiding(
+        routeId: 1,
+        scheduleId: 7,
+        stops: _stops(),
+        boardingIndex: 1,
+        alightingIndex: 2,
+        boardReportId: boarded.clientReportId,
+      );
+      await _pump(tester, service, checker: _FakeChecker({}));
+
+      expect(find.byKey(const ValueKey('riding-bar-close')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('riding-bar-undo')));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(posted.last, {'deleted': boarded.clientReportId});
+      expect(service.ridingSession.value, isNull);
+      expect(find.text('탔다는 제보를 취소했어요'), findsOneWidget);
+    });
+
+    testWidgets('왼쪽을 누르면 남은 정류장을 골라 건너뛸 수 있다', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final posted = <Map<String, dynamic>>[];
+      final service = _skipProneService(posted);
+      service.skipProneStops.clear();
+      service.startRiding(
+        routeId: 1,
+        scheduleId: 7,
+        stops: _stops(),
+        boardingIndex: 0,
+        alightingIndex: 2,
+      );
+      final checker = _FakeChecker({});
+      await _pump(tester, service, checker: checker);
+
+      await tester.tap(find.byKey(const ValueKey('riding-bar-more')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('riding-picker-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('riding-picker-2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('riding-picker-0')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('riding-picker-passed-2')));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // 하차 정류장을 골랐으니 그 정류장 근처인지만 보고 알린 뒤 탑승 중을 끝낸다.
+      expect(checker.checked, [3]);
+      expect(posted.single['station_id'], 3);
+      expect(posted.single['report_type'], 'ARRIVED');
+      expect(service.ridingSession.value, isNull);
     });
   });
 }

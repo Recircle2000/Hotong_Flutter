@@ -69,6 +69,10 @@ class ShuttleJourney {
   final int durationMinutes;
   final int intermediateStopCount;
 
+  /// 이 회차가 실제로 서는 승차 정류장. 천안역처럼 방향별 정류장이 묶여 있으면
+  /// 검색한 정류장과 다를 수 있다. 예전 서버 응답에는 없다.
+  final int? originStationId;
+
   const ShuttleJourney({
     required this.scheduleId,
     required this.routeId,
@@ -79,6 +83,7 @@ class ShuttleJourney {
     required this.destinationStopOrder,
     required this.durationMinutes,
     required this.intermediateStopCount,
+    this.originStationId,
   });
 
   factory ShuttleJourney.fromJson(Map<String, dynamic> json) {
@@ -92,6 +97,7 @@ class ShuttleJourney {
       destinationStopOrder: json['destination_stop_order'] as int,
       durationMinutes: json['duration_minutes'] as int,
       intermediateStopCount: json['intermediate_stop_count'] as int,
+      originStationId: json['origin_station_id'] as int?,
     );
   }
 }

@@ -1,13 +1,13 @@
 // 셔틀 지연 제보 서버 계약 모델 (`/shuttle/delays`, `/shuttle/delay-reports`)
 
 /// 회차 상태. 서버가 새 상태를 보내면 [unknown]으로 두고 표시하지 않는다.
+///
+/// 배차 간격이 좁으면 지연이 어느 회차 것인지 알 수 없어서, 서버는 결행과
+/// 앞뒤 회차와 멀리 떨어진 회차의 지연만 보낸다. 나머지는 [ShuttleStopLive]로 본다.
 enum ShuttleRunDelayStatus {
   cancelled('cancelled'),
   suspectedCancelled('suspected_cancelled'),
   delayed('delayed'),
-  notYet('not_yet'),
-  // 직행 예고만 있는 회차
-  skipped('skipped'),
   unknown('');
 
   const ShuttleRunDelayStatus(this.code);
@@ -23,9 +23,9 @@ enum ShuttleRunDelayStatus {
 }
 
 enum ShuttleDelayReportType {
-  // 버스가 방금 왔어요 / 방금 지났어요
+  // 탔어요 / 지났어요 / 만차라 못 탔어요(버스는 왔다)
   arrived('ARRIVED'),
-  // 아직 안 왔어요
+  // n분째 안 와요
   notYet('NOT_YET'),
   // 다음 정류장 안 서요(만차 직행). 탑승 모드에서만 보낸다.
   passedBy('PASSED_BY');
@@ -73,90 +73,6 @@ class ShuttleStopDelay {
   }
 }
 
-/// 한 정류장의 "아직 안 왔어요" 제보
-class ShuttleNotYetStop {
-  const ShuttleNotYetStop({
-    required this.stopOrder,
-    required this.count,
-    this.asOf,
-    this.skipPossible = false,
-  });
-
-  final int stopOrder;
-  final int count;
-  final DateTime? asOf;
-
-  /// 만차로 직행했을 수 있는 정류장·시간대의 제보
-  final bool skipPossible;
-
-  factory ShuttleNotYetStop.fromJson(Map<String, dynamic> json) {
-    return ShuttleNotYetStop(
-      stopOrder: _asInt(json['stop_order']) ?? 0,
-      count: _asInt(json['count']) ?? 0,
-      asOf: _asDateTime(json['as_of']),
-      skipPossible: json['skip_possible'] == true,
-    );
-  }
-}
-
-/// "아직 안 왔어요" 제보 묶음.
-///
-/// 정류장 S에 아직 안 왔다는 제보는 S와 그 뒤 정류장에만 뜻이 있다.
-/// 앞 정류장을 보는 사람에게는 버스가 이미 지나갔는지 알려 주지 못한다.
-class ShuttleNotYet {
-  const ShuttleNotYet({required this.count, this.asOf, this.stops = const []});
-
-  /// 회차 전체 기준(서로 다른 기기 수)
-  final int count;
-  final DateTime? asOf;
-
-  /// 정류장 순서대로
-  final List<ShuttleNotYetStop> stops;
-
-  /// [stopOrder] 정류장을 보는 사람에게 해당하는 제보.
-  /// 그 정류장이나 앞 정류장 제보 중 가장 가까운 것이고, 없으면 null.
-  ShuttleNotYetStop? forStop(int stopOrder) {
-    ShuttleNotYetStop? best;
-    for (final item in stops) {
-      if (item.count <= 0 || item.stopOrder > stopOrder) continue;
-      if (best == null || item.stopOrder > best.stopOrder) best = item;
-    }
-    return best;
-  }
-
-  factory ShuttleNotYet.fromJson(Map<String, dynamic> json) {
-    final stops =
-        _asMapList(json['stops']).map(ShuttleNotYetStop.fromJson).toList()
-          ..sort((a, b) => a.stopOrder.compareTo(b.stopOrder));
-    return ShuttleNotYet(
-      count: _asInt(json['count']) ?? 0,
-      asOf: _asDateTime(json['as_of']),
-      stops: List.unmodifiable(stops),
-    );
-  }
-}
-
-/// 탑승자가 "다음 정류장 안 서요"로 예고한 정류장
-class ShuttleSkippedStop {
-  const ShuttleSkippedStop({
-    required this.stopOrder,
-    required this.count,
-    required this.confirmed,
-  });
-
-  final int stopOrder;
-  final int count;
-  final bool confirmed;
-
-  factory ShuttleSkippedStop.fromJson(Map<String, dynamic> json) {
-    return ShuttleSkippedStop(
-      stopOrder: _asInt(json['stop_order']) ?? 0,
-      count: _asInt(json['count']) ?? 0,
-      confirmed: json['confirmed'] == true,
-    );
-  }
-}
-
 /// 회차 하나의 지연·결행 상태. 서버 출력 필드를 그대로 담는다.
 class ShuttleRunDelay {
   const ShuttleRunDelay({
@@ -168,10 +84,7 @@ class ShuttleRunDelay {
     this.confirmed = false,
     this.reporterCount = 0,
     this.stopDelays = const [],
-    this.notYet,
     this.cancelReporterCount = 0,
-    this.skippedStops = const [],
-    this.skipPossible = false,
   });
 
   final int scheduleId;
@@ -184,12 +97,7 @@ class ShuttleRunDelay {
   final bool confirmed;
   final int reporterCount;
   final List<ShuttleStopDelay> stopDelays;
-  final ShuttleNotYet? notYet;
   final int cancelReporterCount;
-  final List<ShuttleSkippedStop> skippedStops;
-
-  /// 직행 가능 정류장의 "아직 안 왔어요"라 직행했을 수도 있다.
-  final bool skipPossible;
 
   bool get isCancelled => status == ShuttleRunDelayStatus.cancelled;
   bool get isSuspectedCancelled =>
@@ -204,15 +112,7 @@ class ShuttleRunDelay {
     return null;
   }
 
-  ShuttleSkippedStop? skippedAt(int stopOrder) {
-    for (final item in skippedStops) {
-      if (item.stopOrder == stopOrder) return item;
-    }
-    return null;
-  }
-
   factory ShuttleRunDelay.fromJson(Map<String, dynamic> json) {
-    final notYet = json['not_yet'];
     return ShuttleRunDelay(
       scheduleId: _asInt(json['schedule_id']) ?? 0,
       routeId: _asInt(json['route_id']),
@@ -224,13 +124,256 @@ class ShuttleRunDelay {
       stopDelays: _asMapList(
         json['stop_delays'],
       ).map(ShuttleStopDelay.fromJson).toList(growable: false),
-      notYet: notYet is Map
-          ? ShuttleNotYet.fromJson(Map<String, dynamic>.from(notYet))
-          : null,
       cancelReporterCount: _asInt(json['cancel_reporter_count']) ?? 0,
-      skippedStops: _asMapList(
-        json['skipped_stops'],
-      ).map(ShuttleSkippedStop.fromJson).toList(growable: false),
+    );
+  }
+}
+
+/// 정류장에 온 버스 한 대(몇 분 안의 도착 제보를 묶은 것)
+class ShuttleStopBus {
+  const ShuttleStopBus({
+    required this.at,
+    this.reporters = 1,
+    this.rider = false,
+    this.full = false,
+  });
+
+  /// 가장 이른 제보 시각
+  final DateTime at;
+
+  /// 서로 다른 기기 수
+  final int reporters;
+
+  /// 버스 안에서 낸 제보가 있다.
+  final bool rider;
+
+  /// 만차라 못 탔다는 제보가 있다.
+  final bool full;
+
+  /// 2명 이상이거나 탑승자 제보면 믿을 만하다.
+  bool get trusted => rider || reporters >= 2;
+
+  static ShuttleStopBus? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final at = _asDateTime(json['at']);
+    if (at == null) return null;
+    return ShuttleStopBus(
+      at: at,
+      reporters: _asInt(json['reporters']) ?? 1,
+      rider: json['rider'] == true,
+      full: json['full'] == true,
+    );
+  }
+}
+
+/// 마지막 버스 뒤로 이 정류장에 버스가 안 왔다는 제보
+class ShuttleStopNotYet {
+  const ShuttleStopNotYet({
+    required this.since,
+    required this.count,
+    required this.asOf,
+  });
+
+  /// 이때부터 안 왔다(기다린 시간을 이어 붙인 값)
+  final DateTime since;
+  final int count;
+
+  /// 마지막 제보 시각
+  final DateTime asOf;
+
+  bool get trusted => count >= 2;
+
+  static ShuttleStopNotYet? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final since = _asDateTime(json['since']);
+    final asOf = _asDateTime(json['as_of']);
+    if (since == null || asOf == null) return null;
+    return ShuttleStopNotYet(
+      since: since,
+      count: _asInt(json['count']) ?? 1,
+      asOf: asOf,
+    );
+  }
+}
+
+/// 앞 정류장에서 본 버스와 이 정류장 도착 예상
+class ShuttleStopApproaching {
+  const ShuttleStopApproaching({
+    required this.fromStationId,
+    required this.seenAt,
+    required this.eta,
+    this.reporters = 1,
+    this.rider = false,
+  });
+
+  final int fromStationId;
+  final DateTime seenAt;
+
+  /// 앞 정류장 시각 + 시간표 소요
+  final DateTime eta;
+  final int reporters;
+  final bool rider;
+
+  bool get trusted => rider || reporters >= 2;
+
+  static ShuttleStopApproaching? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final from = _asInt(json['from_station_id']);
+    final seenAt = _asDateTime(json['seen_at']);
+    final eta = _asDateTime(json['eta']);
+    if (from == null || seenAt == null || eta == null) return null;
+    return ShuttleStopApproaching(
+      fromStationId: from,
+      seenAt: seenAt,
+      eta: eta,
+      reporters: _asInt(json['reporters']) ?? 1,
+      rider: json['rider'] == true,
+    );
+  }
+}
+
+/// 뒤 정류장에서 본 버스로 짐작한, 이 정류장을 지난 시각
+class ShuttleStopPassedEstimate {
+  const ShuttleStopPassedEstimate({
+    required this.at,
+    required this.fromStationId,
+    required this.seenAt,
+    this.reporters = 1,
+    this.rider = false,
+  });
+
+  /// 짐작한 통과 시각
+  final DateTime at;
+
+  /// 버스를 본 뒤 정류장
+  final int fromStationId;
+  final DateTime seenAt;
+  final int reporters;
+  final bool rider;
+
+  static ShuttleStopPassedEstimate? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final at = _asDateTime(json['at']);
+    final from = _asInt(json['from_station_id']);
+    final seenAt = _asDateTime(json['seen_at']);
+    if (at == null || from == null || seenAt == null) return null;
+    return ShuttleStopPassedEstimate(
+      at: at,
+      fromStationId: from,
+      seenAt: seenAt,
+      reporters: _asInt(json['reporters']) ?? 1,
+      rider: json['rider'] == true,
+    );
+  }
+}
+
+/// 가장 가까운 앞 정류장의 "안 와요". 도착 예상은 만들지 않고 알림으로만 쓴다.
+class ShuttleStopUpstreamNotYet {
+  const ShuttleStopUpstreamNotYet({
+    required this.stationId,
+    required this.since,
+    required this.count,
+    required this.asOf,
+  });
+
+  final int stationId;
+  final DateTime since;
+  final int count;
+  final DateTime asOf;
+
+  bool get trusted => count >= 2;
+
+  /// 같은 값을 [ShuttleStopNotYet]으로 다룬다("n분째" 문구 재사용).
+  ShuttleStopNotYet get notYet =>
+      ShuttleStopNotYet(since: since, count: count, asOf: asOf);
+
+  static ShuttleStopUpstreamNotYet? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final stationId = _asInt(json['station_id']);
+    final since = _asDateTime(json['since']);
+    final asOf = _asDateTime(json['as_of']);
+    if (stationId == null || since == null || asOf == null) return null;
+    return ShuttleStopUpstreamNotYet(
+      stationId: stationId,
+      since: since,
+      count: _asInt(json['count']) ?? 1,
+      asOf: asOf,
+    );
+  }
+}
+
+/// 탑승자가 알린 "만차로 안 서고 지나갔어요"
+class ShuttleStopSkipped {
+  const ShuttleStopSkipped({required this.at, this.count = 1});
+
+  final DateTime at;
+  final int count;
+
+  static ShuttleStopSkipped? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final at = _asDateTime(json['at']);
+    if (at == null) return null;
+    return ShuttleStopSkipped(at: at, count: _asInt(json['count']) ?? 1);
+  }
+}
+
+/// 노선의 한 정류장에서 이용자가 본 사실. 회차에 붙이지 않는다.
+class ShuttleStopLive {
+  const ShuttleStopLive({
+    required this.routeId,
+    required this.stationId,
+    this.lastBus,
+    this.passedEstimate,
+    this.notYet,
+    this.approaching,
+    this.upstreamNotYet,
+    this.skipped,
+    this.skipPossible = false,
+  });
+
+  final int routeId;
+  final int stationId;
+  final ShuttleStopBus? lastBus;
+
+  /// 마지막 버스 뒤로, 뒤 정류장 제보로 짐작한 이 정류장 통과
+  final ShuttleStopPassedEstimate? passedEstimate;
+  final ShuttleStopNotYet? notYet;
+  final ShuttleStopApproaching? approaching;
+
+  /// 가장 가까운 앞 정류장의 "안 와요"
+  final ShuttleStopUpstreamNotYet? upstreamNotYet;
+  final ShuttleStopSkipped? skipped;
+
+  /// 지금 만차 직행이 잦은 시간대
+  final bool skipPossible;
+
+  bool get isEmpty =>
+      lastBus == null &&
+      passedEstimate == null &&
+      notYet == null &&
+      approaching == null &&
+      upstreamNotYet == null &&
+      skipped == null;
+
+  String get key => '$routeId:$stationId';
+
+  static ShuttleStopLive? tryParse(Map<String, dynamic> json) {
+    final routeId = _asInt(json['route_id']);
+    final stationId = _asInt(json['station_id']);
+    if (routeId == null || stationId == null) return null;
+    return ShuttleStopLive(
+      routeId: routeId,
+      stationId: stationId,
+      lastBus: ShuttleStopBus.tryParse(json['last_bus']),
+      passedEstimate: ShuttleStopPassedEstimate.tryParse(
+        json['passed_estimate'],
+      ),
+      notYet: ShuttleStopNotYet.tryParse(json['not_yet']),
+      approaching: ShuttleStopApproaching.tryParse(json['approaching']),
+      upstreamNotYet: ShuttleStopUpstreamNotYet.tryParse(
+        json['upstream_not_yet'],
+      ),
+      skipped: ShuttleStopSkipped.tryParse(json['skipped']),
       skipPossible: json['skip_possible'] == true,
     );
   }
@@ -300,6 +443,7 @@ class ShuttleDelaysResponse {
     required this.items,
     this.serverTime,
     this.skipProneStops = const [],
+    this.stops = const [],
   });
 
   final String date;
@@ -307,6 +451,9 @@ class ShuttleDelaysResponse {
   final DateTime? serverTime;
   final List<ShuttleRunDelay> items;
   final List<ShuttleSkipProneStop> skipProneStops;
+
+  /// 오늘 정류장 실시간
+  final List<ShuttleStopLive> stops;
 
   factory ShuttleDelaysResponse.fromJson(Map<String, dynamic> json) {
     return ShuttleDelaysResponse(
@@ -321,6 +468,11 @@ class ShuttleDelaysResponse {
           .map(ShuttleSkipProneStop.tryParse)
           .whereType<ShuttleSkipProneStop>()
           .toList(growable: false),
+      stops: _asMapList(json['stops'])
+          .map(ShuttleStopLive.tryParse)
+          .whereType<ShuttleStopLive>()
+          .where((stop) => !stop.isEmpty)
+          .toList(growable: false),
     );
   }
 }
@@ -328,33 +480,34 @@ class ShuttleDelaysResponse {
 /// `POST /shuttle/delay-reports` 응답
 class ShuttleDelayReportResult {
   const ShuttleDelayReportResult({
-    required this.matchedScheduleId,
-    required this.ambiguous,
-    this.item,
+    required this.clientReportId,
+    this.reportIds = const [],
+    this.routeIds = const [],
     this.serverTime,
   });
 
-  final int? matchedScheduleId;
+  /// 취소할 때 쓰는 ID
+  final String clientReportId;
+  final List<int> reportIds;
 
-  /// 비슷한 시간대 회차가 많아 회차를 특정하지 못했다.
-  final bool ambiguous;
-  final ShuttleRunDelay? item;
+  /// 실제로 저장한 노선. 지금 시간대에 이 정류장을 지나는 회차가 없는 노선은 빠진다.
+  final List<int> routeIds;
   final DateTime? serverTime;
 
   factory ShuttleDelayReportResult.fromJson(Map<String, dynamic> json) {
-    final item = json['item'];
+    List<int> ints(Object? raw) => raw is List
+        ? raw.map(_asInt).whereType<int>().toList(growable: false)
+        : const [];
     return ShuttleDelayReportResult(
-      matchedScheduleId: _asInt(json['matched_schedule_id']),
-      ambiguous: json['ambiguous'] == true,
-      item: item is Map
-          ? ShuttleRunDelay.fromJson(Map<String, dynamic>.from(item))
-          : null,
+      clientReportId: json['client_report_id']?.toString() ?? '',
+      reportIds: ints(json['report_ids']),
+      routeIds: ints(json['route_ids']),
       serverTime: _asDateTime(json['server_time']),
     );
   }
 }
 
-/// 이 기기에서 보낸 제보 기록. 바텀시트의 "제보함 08:38"과 기본 정류장 선택에 쓴다.
+/// 이 기기에서 보낸 제보 기록. "제보함 08:50", 취소, 탑승 중 다음 정류장에 쓴다.
 class MyShuttleDelayReport {
   const MyShuttleDelayReport({
     required this.routeId,
@@ -364,7 +517,15 @@ class MyShuttleDelayReport {
     required this.mode,
     required this.reportedAt,
     this.scheduleId,
+    this.clientReportId,
+    this.waitedMinutes,
+    this.full = false,
   });
+
+  /// 같은 버튼으로 여러 노선에 보낸 제보는 이 ID 하나로 묶인다.
+  final String? clientReportId;
+  final int? waitedMinutes;
+  final bool full;
 
   final int routeId;
   final int stationId;
@@ -382,6 +543,9 @@ class MyShuttleDelayReport {
     'type': type.code,
     'mode': mode.code,
     'reportedAt': reportedAt.toIso8601String(),
+    'clientReportId': clientReportId,
+    'waitedMinutes': waitedMinutes,
+    'full': full,
   };
 
   static MyShuttleDelayReport? tryParse(Object? json) {
@@ -408,6 +572,9 @@ class MyShuttleDelayReport {
       type: type,
       mode: mode,
       reportedAt: reportedAt,
+      clientReportId: json['clientReportId']?.toString(),
+      waitedMinutes: _asInt(json['waitedMinutes']),
+      full: json['full'] == true,
     );
   }
 }
