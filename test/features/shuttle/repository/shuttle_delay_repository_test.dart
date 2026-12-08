@@ -316,6 +316,7 @@ void main() {
                   'since': '2026-11-07T08:30:00',
                   'count': 2,
                   'as_of': '2026-11-07T08:38:00',
+                  'travel_minutes': 10,
                 },
                 'skipped': null,
                 'skip_possible': true,
@@ -365,6 +366,7 @@ void main() {
       expect(live.upstreamNotYet!.stationId, 13);
       expect(live.upstreamNotYet!.since, DateTime(2026, 11, 7, 8, 30));
       expect(live.upstreamNotYet!.trusted, isTrue);
+      expect(live.upstreamNotYet!.travelMinutes, 10);
       expect(live.skipped, isNull);
       expect(live.skipPossible, isTrue);
 

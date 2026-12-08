@@ -647,7 +647,7 @@ void main() {
       );
     });
 
-    test('예상이 지난 뒤 안 왔다는 제보가 들어오면 그 제보를 앞세운다', () {
+    test('안 왔다는 제보는 첫 줄에 쓰지 않고, 예상이 지났으면 예상이었어요', () {
       final live = MergedStopLive(
         approaching: ShuttleStopApproaching(
           fromStationId: 10,
@@ -663,10 +663,31 @@ void main() {
       );
       expect(
         headline(live, _today(8, 58)),
-        const StopLiveLine(
-          '약 08:54 예상이 지났어요 · 그 뒤 안 왔다는 제보 2명 · 13분째',
-          strong: true,
+        const StopLiveLine('정류장10 08:50 지남 · 약 08:54 예상이었어요 (탑승자)'),
+      );
+      final onlyNotYet = MergedStopLive(
+        lastBus: ShuttleStopBus(at: _today(8, 41)),
+        notYet: ShuttleStopNotYet(
+          since: _today(8, 41),
+          count: 2,
+          asOf: _today(8, 52),
         ),
+      );
+      expect(
+        headline(onlyNotYet, _today(8, 53)),
+        const StopLiveLine('마지막 버스 08:41 (제보 1명)'),
+      );
+      final single = MergedStopLive(
+        notYet: ShuttleStopNotYet(
+          since: _today(8, 45),
+          count: 1,
+          asOf: _today(8, 52),
+        ),
+      );
+      expect(headline(single, _today(8, 52)), isNull);
+      expect(
+        headline(single, _today(8, 52), next: _today(8, 55)),
+        const StopLiveLine('다음 버스 08:55 예정'),
       );
     });
 
@@ -684,10 +705,6 @@ void main() {
           ),
           _today(8, 50),
         ),
-        const StopLiveLine('08:42쯤 지나갔을 수 있어요 · 그 뒤 안 왔다는 제보 1명 · 8분째'),
-      );
-      expect(
-        headline(MergedStopLive(passedEstimate: _passed(8, 42)), _today(8, 50)),
         const StopLiveLine('08:42쯤 지나갔을 수 있어요 · 정류장30 탑승자 기준', strong: true),
       );
       expect(
@@ -699,7 +716,7 @@ void main() {
       );
     });
 
-    test('앞 정류장 안 와요는 시각 없이 알림만, 마지막 버스보다 먼저', () {
+    test('앞 정류장 안 와요는 첫 줄에 쓰지 않는다', () {
       final live = MergedStopLive(
         lastBus: ShuttleStopBus(at: _today(8, 20)),
         upstreamNotYet: ShuttleStopUpstreamNotYet(
@@ -711,40 +728,7 @@ void main() {
       );
       expect(
         headline(live, _today(8, 50), next: _today(8, 52)),
-        const StopLiveLine('앞 정류장 정류장11 · 안 왔다는 제보 2명 · 12분째', strong: true),
-      );
-    });
-
-    test('안 왔다는 제보는 n분째, 오래됐으면 기준 시각', () {
-      final live = MergedStopLive(
-        lastBus: ShuttleStopBus(at: _today(8, 41)),
-        notYet: ShuttleStopNotYet(
-          since: _today(8, 41),
-          count: 2,
-          asOf: _today(8, 52),
-        ),
-      );
-      expect(
-        headline(live, _today(8, 53)),
-        const StopLiveLine(
-          '마지막 버스 08:41 · 그 뒤 안 왔다는 제보 2명 · 12분째',
-          strong: true,
-        ),
-      );
-      expect(
-        headline(live, _today(8, 56))?.text,
-        '마지막 버스 08:41 · 그 뒤 안 왔다는 제보 2명 · 08:52 기준',
-      );
-      final single = MergedStopLive(
-        notYet: ShuttleStopNotYet(
-          since: _today(8, 45),
-          count: 1,
-          asOf: _today(8, 52),
-        ),
-      );
-      expect(
-        headline(single, _today(8, 52)),
-        const StopLiveLine('안 왔다는 제보 1명 · 7분째'),
+        const StopLiveLine('마지막 버스 08:20 (제보 1명)'),
       );
     });
 
@@ -784,6 +768,54 @@ void main() {
         const StopLiveLine('다음 버스 08:53 예정'),
       );
       expect(headline(const MergedStopLive(), _today(8, 50)), isNull);
+    });
+  });
+
+  group('앞 정류장 안 와요 회차 카드 줄', () {
+    final upstream = ShuttleStopUpstreamNotYet(
+      stationId: 11,
+      since: _today(8, 38),
+      count: 2,
+      asOf: _today(8, 49),
+    );
+
+    test('시각 없이 n분째, 오래됐으면 기준 시각', () {
+      expect(
+        upstreamNotYetLine(
+          upstream,
+          now: _today(8, 50),
+          stationName: (id) => '정류장$id',
+        ),
+        const StopLiveLine('앞 정류장 정류장11 · 안 왔다는 제보 2명 · 12분째', strong: true),
+      );
+      expect(
+        upstreamNotYetLine(
+          upstream,
+          now: _today(8, 53),
+          stationName: (id) => '정류장$id',
+        ).text,
+        '앞 정류장 정류장11 · 안 왔다는 제보 2명 · 08:49 기준',
+      );
+    });
+
+    test('앞 정류장에 닿을 예정이 기다리기 시작한 시각 + 3분 이후인 회차만 해당', () {
+      bool concerns(int hour, int minute, {int travel = 0}) =>
+          upstreamNotYetMayConcern(
+            boardingTime: _today(hour, minute),
+            upstream: ShuttleStopUpstreamNotYet(
+              stationId: 11,
+              since: _today(8, 38),
+              count: 2,
+              asOf: _today(8, 49),
+              travelMinutes: travel,
+            ),
+          );
+      expect(concerns(8, 40), isFalse);
+      expect(concerns(8, 41), isTrue);
+      // 앞 정류장에서 20분 걸리면 08:41 회차는 08:21에 앞 정류장을 지났다.
+      expect(concerns(8, 41, travel: 20), isFalse);
+      expect(concerns(9, 0, travel: 20), isFalse);
+      expect(concerns(9, 1, travel: 20), isTrue);
     });
   });
 

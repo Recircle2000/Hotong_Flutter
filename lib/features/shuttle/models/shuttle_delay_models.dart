@@ -274,12 +274,16 @@ class ShuttleStopUpstreamNotYet {
     required this.since,
     required this.count,
     required this.asOf,
+    this.travelMinutes = 0,
   });
 
   final int stationId;
   final DateTime since;
   final int count;
   final DateTime asOf;
+
+  /// 앞 정류장에서 이 정류장까지 시간표 소요(분)
+  final int travelMinutes;
 
   bool get trusted => count >= 2;
 
@@ -298,6 +302,7 @@ class ShuttleStopUpstreamNotYet {
       since: since,
       count: _asInt(json['count']) ?? 1,
       asOf: asOf,
+      travelMinutes: _asInt(json['travel_minutes']) ?? 0,
     );
   }
 }

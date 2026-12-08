@@ -229,8 +229,9 @@ void main() {
         _journey(1, '08:45:00', routeId: 1, stationId: 20),
         _journey(2, '08:47:00', routeId: 2, name: '아캠 → KTX', stationId: 21),
       ], checker: checker);
+      // 안 왔다는 제보는 회차 카드가 보여 주고, 바 첫 줄에는 쓰지 않는다.
       expect(
-        find.text('천안아산역 · 안 왔다는 제보 2명 · 10분째', findRichText: true),
+        find.text('천안아산역 · 셔틀을 기다리는 중', findRichText: true),
         findsOneWidget,
       );
 
@@ -362,10 +363,7 @@ void main() {
       });
       await _pump(tester, service, [_journey(1, '08:45:00')]);
       expect(
-        find.text(
-          '천안아산역 · 마지막 버스 08:41 · 그 뒤 안 왔다는 제보 2명 · 9분째',
-          findRichText: true,
-        ),
+        find.text('천안아산역 · 마지막 버스 08:41 (제보 1명)', findRichText: true),
         findsOneWidget,
       );
 
@@ -385,7 +383,7 @@ void main() {
         findsOneWidget,
       );
 
-      // 이 정류장에 아무 제보가 없으면 앞 정류장 "안 와요"를 시각 없이 알린다.
+      // 앞 정류장 "안 와요"는 회차 카드가 알리고, 바 첫 줄에는 쓰지 않는다.
       service.stopLive['1:20'] = ShuttleStopLive(
         routeId: 1,
         stationId: 20,
@@ -398,12 +396,10 @@ void main() {
       );
       await tester.pump();
       expect(
-        find.text(
-          '천안아산역 · 앞 정류장 아산캠퍼스 · 안 왔다는 제보 2명 · 10분째',
-          findRichText: true,
-        ),
+        find.text('천안아산역 · 셔틀을 기다리는 중', findRichText: true),
         findsOneWidget,
       );
+      expect(find.textContaining('앞 정류장', findRichText: true), findsNothing);
     });
 
     testWidgets('좁은 폰에서도 넘치지 않는다', (tester) async {

@@ -160,17 +160,54 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
   /// 예정 시각이 지났지만 승차 정류장에 안 왔다는 제보가 있는 회차
   bool _isAwaiting(ShuttleJourney journey) => _notComeCount(journey) != null;
 
+  /// 앞 정류장 "안 와요" 알림을 붙일 회차 → 알림.
+  /// 노선마다 아직 탈 수 있는 회차 중, 그 알림이 해당될 수 있는 첫 회차에만 붙인다.
+  Map<int, ShuttleStopUpstreamNotYet> _upstreamNotices() {
+    if (!_isDelayActive) return const {};
+    final notices = <int, ShuttleStopUpstreamNotYet>{};
+    final doneRoutes = <int>{};
+    for (final journey in _result.journeys) {
+      if (doneRoutes.contains(journey.routeId)) continue;
+      if (_delayFor(journey.scheduleId)?.isCancelledOrSuspected ?? false) {
+        continue;
+      }
+      if (_isRidingRun(journey) || _hasArrived(journey)) continue;
+      if (_hasDeparted(journey) && !_isAwaiting(journey)) continue;
+      final upstream = _delayService!
+          .stopLiveFor(
+            journey.routeId,
+            journeyStationId(journey, _result.originStationId),
+          )
+          ?.upstreamNotYet;
+      if (upstream == null) {
+        doneRoutes.add(journey.routeId);
+        continue;
+      }
+      final boardingTime = _boardingTime(journey);
+      if (boardingTime == null ||
+          !upstreamNotYetMayConcern(
+            boardingTime: boardingTime,
+            upstream: upstream,
+          )) {
+        continue;
+      }
+      notices[journey.scheduleId] = upstream;
+      doneRoutes.add(journey.routeId);
+    }
+    return notices;
+  }
+
   /// 회차 정류장을 한 번만 받아 둔다. 펼치기와 카드 바로 제보가 같이 쓴다.
   Future<List<ScheduleStop>?> _ensureStops(int scheduleId) {
     final cached = _scheduleStopsCache[scheduleId];
     if (cached != null) return Future.value(cached);
     if (_noScheduleStopIds.contains(scheduleId)) return Future.value(null);
-    return _stopRequests[scheduleId] ??= _fetchStops(
-      scheduleId,
-    ).whenComplete(() {
-      // 블록으로 둔다. remove가 돌려주는 이 Future를 whenComplete가 기다리면 끝나지 않는다.
-      _stopRequests.remove(scheduleId);
-    });
+    return _stopRequests[scheduleId] ??= _fetchStops(scheduleId).whenComplete(
+      () {
+        // 블록으로 둔다. remove가 돌려주는 이 Future를 whenComplete가 기다리면 끝나지 않는다.
+        _stopRequests.remove(scheduleId);
+      },
+    );
   }
 
   Future<List<ScheduleStop>?> _fetchStops(int scheduleId) async {
@@ -586,6 +623,14 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     final awaiting = notComeCount != null;
     final riding = _isRidingRun(journey);
     final running = departed && !arrived && !awaiting && !riding;
+    final upstream = _upstreamNotices()[journey.scheduleId];
+    final upstreamLine = upstream == null
+        ? null
+        : upstreamNotYetLine(
+            upstream,
+            now: _now(),
+            stationName: _stationShortName,
+          );
     final isNext = journey.scheduleId == nextScheduleId;
     final isExpanded = _expandedScheduleId == journey.scheduleId;
     final hintColor = Theme.of(context).hintColor;
@@ -637,6 +682,7 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                       '${isNext ? ', 다음 셔틀' : ''}'
                       '${running ? ', 운행 중' : ''}'
                       '${awaiting ? ', 안 왔다는 제보 $notComeCount명' : ''}'
+                      '${upstreamLine == null ? '' : ', ${upstreamLine.text}'}'
                       '${riding ? ', 탑승 중' : ''}'
                       '${arrived ? ', 운행 완료' : ''}'
                       '${delayBadge == null ? '' : ', ${delayBadge.label}'}',
@@ -772,6 +818,28 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                                 ),
                               ],
                             ),
+                            // 앞 정류장에서 안 왔다는 제보. 시각 없이 알리기만 한다.
+                            if (upstreamLine != null)
+                              Padding(
+                                key: ValueKey(
+                                  'journey-upstream-${journey.scheduleId}',
+                                ),
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  upstreamLine.text,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: upstreamLine.strong
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color:
+                                        Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? Colors.amber.shade300
+                                        : Colors.orange.shade800,
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),

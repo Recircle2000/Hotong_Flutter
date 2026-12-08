@@ -542,16 +542,15 @@ String _passedLead(ShuttleStopPassedEstimate passed) =>
     '${formatClock(passed.at)}쯤 지나갔을 수 있어요';
 
 /// 기다리는 중 바 첫 줄. 우선순위대로 하나만 보여 준다.
-/// 시각은 버스를 본 제보(탑승자 우선)로만 만들고, "안 와요"는 알림으로만 쓴다.
+/// 버스를 본 제보(탑승자 우선)로 만든 위치·시각만 보여 준다.
+/// "안 와요"(이 정류장·앞 정류장)는 여정 회차 카드가 보여 준다.
 ///
 /// 1. 앞 정류장 통과 → 도착 예상 (예상이 안 지났을 때)
-/// 2. 이 정류장 "안 와요" (앞에 예상 지남 / 지나갔을 수 있음 / 마지막 버스 중 하나)
-/// 3. 만차로 안 서고 지나감
-/// 4. 뒤 정류장 제보로 짐작한 통과
-/// 5. 예상이 지난 도착 예상
-/// 6. 앞 정류장 "안 와요"
-/// 7. 마지막 버스
-/// 8. 다음 버스 예정([nextScheduled])
+/// 2. 만차로 안 서고 지나감
+/// 3. 뒤 정류장 제보로 짐작한 통과
+/// 4. 예상이 지난 도착 예상
+/// 5. 마지막 버스
+/// 6. 다음 버스 예정([nextScheduled])
 StopLiveLine? stopLiveHeadline(
   MergedStopLive live, {
   required DateTime now,
@@ -567,29 +566,8 @@ StopLiveLine? stopLiveHeadline(
       strong: approaching.trusted,
     );
   }
-  final notYet = live.notYet;
   final lastBus = live.lastBus;
   final passed = live.passedEstimate;
-  if (notYet != null) {
-    final String? lead;
-    if (approaching != null && notYet.asOf.isAfter(approaching.eta)) {
-      lead = '약 ${formatClock(approaching.eta)} 예상이 지났어요';
-    } else if (passed != null) {
-      lead = _passedLead(passed);
-    } else if (lastBus != null) {
-      lead = '마지막 버스 ${formatClock(lastBus.at)}';
-    } else {
-      lead = null;
-    }
-    final parts = [
-      ?lead,
-      lead != null
-          ? '그 뒤 안 왔다는 제보 ${notYet.count}명'
-          : '안 왔다는 제보 ${notYet.count}명',
-      _notYetAge(notYet, now),
-    ];
-    return StopLiveLine(parts.join(' · '), strong: notYet.trusted);
-  }
   final skipped = live.skipped;
   if (skipped != null) {
     return StopLiveLine(
@@ -606,14 +584,6 @@ StopLiveLine? stopLiveHeadline(
   }
   if (approaching != null) {
     return StopLiveLine(_approachingText(approaching, now, stationName));
-  }
-  final upstream = live.upstreamNotYet;
-  if (upstream != null) {
-    return StopLiveLine(
-      '앞 정류장 ${stationName(upstream.stationId)} · '
-      '안 왔다는 제보 ${upstream.count}명 · ${_notYetAge(upstream.notYet, now)}',
-      strong: upstream.trusted,
-    );
   }
   if (lastBus != null) {
     final who = stopReporterLabel(
@@ -697,3 +667,25 @@ int? reportedNotComeCount({
   }
   return notYet.count;
 }
+
+/// 여정 회차 카드의 앞 정류장 "안 와요" 줄. 시각 예측 없이 알리기만 한다.
+/// "앞 정류장 천안역 · 안 왔다는 제보 2명 · 12분째"
+StopLiveLine upstreamNotYetLine(
+  ShuttleStopUpstreamNotYet upstream, {
+  required DateTime now,
+  required String Function(int stationId) stationName,
+}) => StopLiveLine(
+  '앞 정류장 ${stationName(upstream.stationId)} · '
+  '안 왔다는 제보 ${upstream.count}명 · ${_notYetAge(upstream.notYet, now)}',
+  strong: upstream.trusted,
+);
+
+/// 앞 정류장 "안 와요"가 이 회차 얘기일 수 있는지.
+/// 이 회차가 앞 정류장에 닿을 예정(승차 예정 − 앞 정류장에서 오는 소요)이
+/// 기다리기 시작한 시각 + [kEarlyDepartureGrace]보다 이르면, 그 사람들이 오기 전에 지난 회차다.
+bool upstreamNotYetMayConcern({
+  required DateTime boardingTime,
+  required ShuttleStopUpstreamNotYet upstream,
+}) => !boardingTime
+    .subtract(Duration(minutes: upstream.travelMinutes))
+    .isBefore(upstream.since.add(kEarlyDepartureGrace));
