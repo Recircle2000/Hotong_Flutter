@@ -7,7 +7,7 @@
 | 항목 | 버전 | 맞추는 방법 |
 |---|---|---|
 | Flutter | 3.50.3 (stable) | 직접 설치 |
-| JDK | 17 이상 (Mac은 Android Studio 내장 21) | 직접 확인 |
+| JDK | 21 (Android Studio 내장) | 직접 확인 |
 | Android SDK Platform / Build-Tools | 36 / 36.0.0 | SDK Manager |
 | NDK | 28.2.13676358 | SDK Manager (없으면 빌드 중 설치 시도) |
 | Gradle | 9.5.0 | git pull 하면 자동 |
@@ -46,7 +46,7 @@ Android Studio → SDK Manager에서 설치:
 flutter doctor -v
 ```
 
-`Java version`이 17 미만이면 Android Studio 내장 JDK를 지정합니다.
+`Java version`이 21 미만이면 Android Studio 내장 JDK를 지정합니다.
 
 ```powershell
 flutter config --jdk-dir "C:\Program Files\Android\Android Studio\jbr"
@@ -87,7 +87,8 @@ flutter build appbundle --release --build-number=<번호>
 
 ## 참고
 
-- Mac에서는 Flutter 3.47.1로만 빌드를 확인했습니다. 3.50.3 빌드와 기기 실행은 아직 확인하지 않았습니다.
+- Mac에서는 Flutter 3.47.1로만 빌드를 확인했고, 기기 실행은 아직 확인하지 않았습니다.
+- JDK 17에서는 AGP 9.3.1의 릴리스 lint가 `removeLast()` 오류로 멈춥니다.
 - 내부 테스트에 올린 뒤 앱 실행, 지도, 알림, 토스트를 확인하세요.
 - "migrate to Built-in Kotlin" 경고는 지금 빌드에는 영향이 없습니다.
 - GitHub Actions에도 서명 키가 Secrets로 등록돼 있어, `develop`에 푸시하면 Windows 없이도 서명·업로드가 됩니다.
