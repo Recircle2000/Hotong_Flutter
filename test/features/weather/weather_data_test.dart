@@ -212,4 +212,18 @@ void main() {
     expect(viewModel.forecast.value, isNull);
     expect(viewModel.hasError.value, isTrue);
   });
+
+  test('눈만 오는 시간에는 눈을 녹인 강수량을 보여주지 않는다', () {
+    WeatherHour hour(String condition) => WeatherHour.tryParse({
+      'time': '2026-12-19T22:00:00+09:00',
+      'condition': condition,
+      'precipitation_amount_text': '2mm',
+      'snow_amount_text': '1cm',
+    })!;
+
+    expect(hour('snow').visibleRainText, isNull);
+    expect(hour('snow').snowText, '1cm');
+    expect(hour('sleet').visibleRainText, '2mm');
+    expect(hour('sleet').snowText, '1cm');
+  });
 }

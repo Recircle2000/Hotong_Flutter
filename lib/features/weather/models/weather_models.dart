@@ -133,7 +133,8 @@ class WeatherHour {
     this.condition = WeatherCondition.unknown,
     this.isDay = true,
     this.precipitationProbability,
-    this.amountText,
+    this.rainText,
+    this.snowText,
   });
 
   final DateTime time;
@@ -142,8 +143,13 @@ class WeatherHour {
   final bool isDay;
   final int? precipitationProbability;
 
-  /// 강수량이나 적설을 화면에 그대로 쓸 문자열. 없거나 모르면 null
-  final String? amountText;
+  /// 강수량과 적설량을 화면에 그대로 쓸 문자열. 없거나 모르면 null
+  final String? rainText;
+  final String? snowText;
+
+  /// 시간별 예보에 보여줄 강수량. 눈만 오면 눈을 녹인 값이라 보여주지 않는다.
+  String? get visibleRainText =>
+      condition == WeatherCondition.snow ? null : rainText;
 
   static WeatherHour? tryParse(Map<String, dynamic> json) {
     final time = _time(json['time']);
@@ -154,9 +160,8 @@ class WeatherHour {
       condition: WeatherCondition.parse(json['condition']),
       isDay: json['is_day'] != false,
       precipitationProbability: _int(json['precipitation_probability']),
-      amountText:
-          _text(json['snow_amount_text']) ??
-          _text(json['precipitation_amount_text']),
+      rainText: _text(json['precipitation_amount_text']),
+      snowText: _text(json['snow_amount_text']),
     );
   }
 }

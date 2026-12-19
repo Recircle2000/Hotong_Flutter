@@ -40,9 +40,14 @@ void main() {
             '2026-12-19T22:00:00+09:00',
           ).add(Duration(hours: hour)),
           temperature: hour,
-          condition: WeatherCondition.snow,
+          condition: hour == 1 ? WeatherCondition.sleet : WeatherCondition.snow,
           precipitationProbability: 60,
-          amountText: hour == 0 ? '1cm 미만' : null,
+          rainText: hour < 2 ? '2mm' : null,
+          snowText: switch (hour) {
+            0 => '1cm 미만',
+            1 => '3cm',
+            _ => null,
+          },
         ),
     ],
     daily: [
@@ -96,8 +101,31 @@ void main() {
     expect(find.text('최저 -5° · 최고 -'), findsOneWidget);
     expect(find.text('습도 80% · 바람 2.0m/s'), findsOneWidget);
     expect(find.text('내일'), findsOneWidget);
-    expect(find.text('0시'), findsOneWidget);
+    // 자정 칸은 '0시' 대신 날짜를 적고, 고정된 날짜와 같은 줄에 놓인다.
+    expect(find.text('0시'), findsNothing);
+    expect(
+      tester.getCenter(find.text('내일')).dy,
+      closeTo(tester.getCenter(find.text('23시')).dy, 0.5),
+    );
+    // 비와 눈이 섞인 시간은 같은 칸의 강수량·적설량 줄에 나란히 보인다.
+    double y(String text) => tester.getCenter(find.text(text)).dy;
     expect(find.text('1cm 미만'), findsOneWidget);
+    expect(find.text('2mm'), findsOneWidget);
+    expect(y('강수량'), closeTo(y('2mm'), 0.5));
+    expect(y('적설량'), closeTo(y('3cm'), 0.5));
+    expect(y('기온'), closeTo(y('0°'), 0.5));
+    expect(
+      tester.getCenter(find.text('2mm')).dx,
+      closeTo(tester.getCenter(find.text('3cm')).dx, 0.5),
+    );
+
+    // 옆으로 밀어도 안내 칸은 그대로 있다.
+    final labelX = tester.getTopLeft(find.text('강수확률')).dx;
+    final hourX = tester.getTopLeft(find.text('1시')).dx;
+    await tester.drag(find.text('1시'), const Offset(-40, 0));
+    await tester.pump();
+    expect(tester.getTopLeft(find.text('강수확률')).dx, labelX);
+    expect(tester.getTopLeft(find.text('1시')).dx, lessThan(hourX));
     expect(find.text('일'), findsOneWidget);
     expect(find.text('업데이트가 늦어지고 있어요'), findsOneWidget);
     expect(find.text('기상청 · 22:00 관측 · 20:00 예보 발표'), findsOneWidget);
@@ -153,5 +181,63 @@ void main() {
       WeatherIcon.iconOf(WeatherCondition.snow),
       PhosphorIconsRegular.snowflake,
     );
+  });
+
+  testWidgets('비나 눈 예보가 없으면 강수량과 적설량 줄을 뺀다', (tester) async {
+    await pump(
+      tester,
+      _FakeRepository(
+        (_) async => WeatherForecast(
+          available: true,
+          hourly: [
+            WeatherHour(time: now, condition: WeatherCondition.clear),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('강수확률'), findsOneWidget);
+    expect(find.text('강수량'), findsNothing);
+    expect(find.text('적설량'), findsNothing);
+  });
+
+  testWidgets('안내 칸의 날짜는 보이는 첫 시간을 따라 바뀐다', (tester) async {
+    await pump(
+      tester,
+      _FakeRepository(
+        (_) async => WeatherForecast(
+          available: true,
+          hourly: [
+            for (var hour = 0; hour < 48; hour++)
+              WeatherHour(
+                time: DateTime.parse(
+                  '2026-12-19T22:00:00+09:00',
+                ).add(Duration(hours: hour)),
+              ),
+          ],
+        ),
+      ),
+    );
+    final labelX = tester.getTopLeft(find.text('강수확률')).dx;
+    // 자정 칸에도 같은 글자가 있으므로 안내 칸 위치에 있는 것만 본다.
+    bool isPinned(String day) => find
+        .text(day)
+        .evaluate()
+        .any((e) => (e.renderObject! as RenderBox)
+                .localToGlobal(Offset.zero).dx == labelX);
+
+    final scroll = tester
+        .widget<SingleChildScrollView>(find.byType(SingleChildScrollView))
+        .controller!;
+    expect(isPinned('오늘'), isTrue);
+    scroll.jumpTo(56 * 10);
+    await tester.pump();
+    expect(isPinned('내일'), isTrue);
+    expect(isPinned('오늘'), isFalse);
+    scroll.jumpTo(56 * 27);
+    await tester.pump();
+    expect(isPinned('모레'), isTrue);
+    scroll.jumpTo(0);
+    await tester.pump();
+    expect(isPinned('오늘'), isTrue);
   });
 }
