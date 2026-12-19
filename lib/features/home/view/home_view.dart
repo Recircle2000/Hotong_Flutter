@@ -18,6 +18,8 @@ import 'package:hsro/features/notice/viewmodel/notice_viewmodel.dart';
 import 'package:hsro/features/settings/view/settings_view.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
 import 'package:hsro/features/shuttle/view/shuttle_route_selection_view.dart';
+import 'package:hsro/features/weather/viewmodel/weather_viewmodel.dart';
+import 'package:hsro/features/weather/widgets/home_weather_row.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
@@ -31,6 +33,9 @@ class _HomeViewState extends State<HomeView>
   // 홈 화면에서 공통으로 사용하는 ViewModel/서비스
   final NoticeViewModel noticeViewModel = Get.put(NoticeViewModel());
   final SettingsViewModel _settingsViewModel = Get.find<SettingsViewModel>();
+  late final WeatherViewModel _weatherViewModel = Get.put(
+    WeatherViewModel(settings: _settingsViewModel),
+  );
   final PreferencesService _preferencesService = PreferencesService();
   late final Worker _departureWidgetSettingWorker;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -189,9 +194,11 @@ class _HomeViewState extends State<HomeView>
           physics: const BouncingScrollPhysics(),
           child: Column(
             children: [
+              // 캠퍼스 날씨 한 줄
+              HomeWeatherRow(viewModel: _weatherViewModel),
               // 최신 공지 영역
               HomeNoticeSection(noticeViewModel: noticeViewModel),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
               Container(
                 key: _upcomingWidgetKey,
                 child: Obx(
