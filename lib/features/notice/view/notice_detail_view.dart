@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:insta_image_viewer/insta_image_viewer.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -21,7 +22,7 @@ class NoticeDetailView extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(
           '공지사항',
           style: theme.appBarTheme.titleTextStyle,

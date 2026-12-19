@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hsro/features/city_bus/view/components/station_item.dart'
     show cityBusAccent;
+import 'package:hsro/shared/widgets/app_bar_route_title.dart';
 
 /// 시내버스 화면 앱바 제목: 노선 번호 배지 + 기점 → 종점
 ///
@@ -44,14 +45,25 @@ class CityBusRouteTitle extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         Flexible(
-          child: Text(
-            match.group(2)!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _titleStyle,
-          ),
+          child: _buildDirection(match.group(2)!),
         ),
       ],
+    );
+  }
+
+  Widget _buildDirection(String direction) {
+    final text = Text(
+      direction,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: _titleStyle,
+    );
+    final stops = direction.split(RegExp(r'\s*→\s*'));
+    if (stops.length != 2) return text;
+    return AppBarRouteTitle(
+      origin: stops[0],
+      destination: stops[1],
+      singleLine: text,
     );
   }
 }

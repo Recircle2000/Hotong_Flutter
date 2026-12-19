@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/shuttle/view/shuttle_route_selection_view.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 
 class ShuttleGuideView extends StatelessWidget {
@@ -16,7 +17,7 @@ class ShuttleGuideView extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text(
           '셔틀버스 탑승 가이드',
           style: TextStyle(

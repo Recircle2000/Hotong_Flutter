@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:tutorial_coach_mark/tutorial_coach_mark.dart';
 import 'package:hsro/core/utils/bus_times_loader.dart';
 import 'package:hsro/features/city_bus/view/bus_map_view.dart';
@@ -391,7 +392,7 @@ class _CityBusGroupedViewState extends State<CityBusGroupedView> {
 
     return Scaffold(
       backgroundColor: backgroundColor,
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text(
           '시내버스 노선 정보',
           style: TextStyle(fontWeight: FontWeight.w600),

@@ -12,6 +12,7 @@ import 'package:hsro/features/shuttle/utils/shuttle_station_map_logic.dart';
 import 'package:hsro/features/shuttle/view/nearby_stops_view.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 
 class ShuttleStationMapView extends StatefulWidget {
@@ -1425,7 +1426,7 @@ class _ShuttleStationMapViewState extends State<ShuttleStationMapView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text('정류장 지도'),
       ),
       body: Stack(

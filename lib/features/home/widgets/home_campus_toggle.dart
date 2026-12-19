@@ -4,9 +4,18 @@ import 'package:get/get.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
 
 class HomeCampusToggle extends StatelessWidget {
-  const HomeCampusToggle({super.key, required this.settingsViewModel});
+  const HomeCampusToggle({
+    super.key,
+    required this.settingsViewModel,
+    this.axis = Axis.horizontal,
+    this.rightGap = 20,
+  });
 
   final SettingsViewModel settingsViewModel;
+
+  /// 앱바에서는 가로, 앱바가 상태바 줄로 올라가면 본문 오른쪽에 세로로 세운다.
+  final Axis axis;
+  final double rightGap;
 
   void _select(String campus) {
     if (settingsViewModel.selectedCampus.value == campus) {
@@ -24,8 +33,10 @@ class HomeCampusToggle extends StatelessWidget {
       final isDark = Theme.of(context).brightness == Brightness.dark;
 
       return Padding(
-        padding: const EdgeInsets.only(right: 20),
+        padding: EdgeInsets.only(right: rightGap),
         child: Center(
+          widthFactor: 1,
+          heightFactor: axis == Axis.vertical ? 1 : null,
           // 알약 모양 트랙 위에 선택된 캠퍼스만 흰 버튼으로 표시
           child: Container(
             padding: const EdgeInsets.all(4),
@@ -33,9 +44,10 @@ class HomeCampusToggle extends StatelessWidget {
               color: isDark
                   ? Colors.white.withValues(alpha: 0.1)
                   : const Color(0xFFE6E8EC),
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(22),
             ),
-            child: Row(
+            child: Flex(
+              direction: axis,
               mainAxisSize: MainAxisSize.min,
               children: [
                 _CampusToggleButton(

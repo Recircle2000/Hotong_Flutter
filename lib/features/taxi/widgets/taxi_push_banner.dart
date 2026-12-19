@@ -90,6 +90,8 @@ class _TaxiPushBannerState extends State<_TaxiPushBanner>
     return Align(
       alignment: Alignment.topCenter,
       child: SafeArea(
+        // 앱바가 상태바 줄로 올라간 기기에서도 배너는 시계 아래에 띄운다.
+        minimum: EdgeInsets.only(top: MediaQuery.viewPaddingOf(context).top),
         child: SlideTransition(
           position: Tween(begin: const Offset(0, -1.4), end: Offset.zero)
               .animate(

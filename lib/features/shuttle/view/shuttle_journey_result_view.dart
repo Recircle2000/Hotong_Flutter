@@ -7,6 +7,8 @@ import 'package:get/get.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:hsro/shared/widgets/app_bar_route_title.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/ios_platform_fields.dart';
 import 'package:intl/intl.dart';
 import 'package:hsro/core/services/link_share_service.dart';
@@ -73,29 +75,33 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Semantics(
           label:
               '${_result.originStationName}에서 '
               '${_result.destinationStationName}',
           excludeSemantics: true,
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: _result.originStationName),
-                const WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6),
-                    child: Icon(Icons.arrow_forward_rounded, size: 16),
+          child: AppBarRouteTitle(
+            origin: _result.originStationName,
+            destination: _result.destinationStationName,
+            singleLine: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: _result.originStationName),
+                  const WidgetSpan(
+                    alignment: PlaceholderAlignment.middle,
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 6),
+                      child: Icon(Icons.arrow_forward_rounded, size: 16),
+                    ),
                   ),
-                ),
-                TextSpan(text: _result.destinationStationName),
-              ],
+                  TextSpan(text: _result.destinationStationName),
+                ],
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
         ),
         actions: [

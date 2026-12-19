@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/city_bus/viewmodel/busmap_viewmodel.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:latlong2/latlong.dart';
 
 class BusMapDetailView extends StatefulWidget {
@@ -148,7 +149,7 @@ class _BusMapDetailViewState extends State<BusMapDetailView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(widget.routeName),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),

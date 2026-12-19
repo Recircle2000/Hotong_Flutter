@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:hsro/features/city_bus/models/city_bus_share.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/link_share_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
@@ -483,7 +484,7 @@ class _NaverBusMapDetailViewState extends State<NaverBusMapDetailView> {
     _syncOverlayTheme();
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: CityBusRouteTitle(displayName: widget.routeName),
         centerTitle: true,
         actions: [

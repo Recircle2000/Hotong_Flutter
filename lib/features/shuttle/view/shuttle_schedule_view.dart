@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/auto_scroll_text.dart';
 import 'package:intl/intl.dart';
 
@@ -673,7 +674,7 @@ class _ShuttleScheduleViewState extends State<ShuttleScheduleView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text('운행 시간표'),
       ),
       body: Padding(

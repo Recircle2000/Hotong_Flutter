@@ -7,6 +7,7 @@ import 'package:hsro/features/subway/models/subway_arrival_model.dart';
 import 'package:hsro/features/subway/view/subway_schedule_view.dart';
 import 'package:hsro/features/subway/viewmodel/subway_viewmodel.dart';
 import 'package:hsro/features/subway/widgets/subway_segmented_control.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 
 class SubwayView extends StatefulWidget {
   final String stationName;
@@ -141,7 +142,7 @@ class _SubwayViewState extends State<SubwayView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text(
           '지하철 도착 정보',
           style: TextStyle(fontWeight: FontWeight.w600),

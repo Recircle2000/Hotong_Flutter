@@ -5,6 +5,7 @@ import 'package:hsro/features/taxi/viewmodel/taxi_party_detail_viewmodel.dart';
 import 'package:hsro/features/taxi/widgets/taxi_app_bar_leading.dart';
 import 'package:hsro/features/taxi/widgets/taxi_departure_time_picker.dart';
 import 'package:hsro/features/taxi/widgets/taxi_theme.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 import 'package:intl/intl.dart';
 
@@ -160,7 +161,7 @@ class _TaxiPartyEditViewState extends State<TaxiPartyEditView> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppTopBar(
           title: const Text('택시팟 정보 수정'),
           centerTitle: true,
           leadingWidth: TaxiAppBarLeading.width,

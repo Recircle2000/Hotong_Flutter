@@ -18,6 +18,9 @@ import 'package:hsro/features/notice/viewmodel/notice_viewmodel.dart';
 import 'package:hsro/features/settings/view/settings_view.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
 import 'package:hsro/features/shuttle/view/shuttle_route_selection_view.dart';
+import 'package:hsro/features/weather/viewmodel/weather_viewmodel.dart';
+import 'package:hsro/features/weather/widgets/home_weather_row.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
@@ -31,6 +34,9 @@ class _HomeViewState extends State<HomeView>
   // 홈 화면에서 공통으로 사용하는 ViewModel/서비스
   final NoticeViewModel noticeViewModel = Get.put(NoticeViewModel());
   final SettingsViewModel _settingsViewModel = Get.find<SettingsViewModel>();
+  late final WeatherViewModel _weatherViewModel = Get.put(
+    WeatherViewModel(settings: _settingsViewModel),
+  );
   final PreferencesService _preferencesService = PreferencesService();
   late final Worker _departureWidgetSettingWorker;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -129,9 +135,23 @@ class _HomeViewState extends State<HomeView>
     super.dispose();
   }
 
+  Widget _buildWeatherAndNotice({required double rightGap}) {
+    return Column(
+      children: [
+        HomeWeatherRow(viewModel: _weatherViewModel, rightGap: rightGap),
+        HomeNoticeSection(
+          noticeViewModel: noticeViewModel,
+          rightGap: rightGap,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final backgroundColor = Theme.of(context).scaffoldBackgroundColor;
+    // 앱바가 상태바 줄로 올라가면 토글은 날씨와 공지 옆에 세로로 세운다.
+    final isInStatusBarRow = StatusBarRowScope.widthOf(context) != null;
 
     return WillPopScope(
       onWillPop: () async {
@@ -164,7 +184,7 @@ class _HomeViewState extends State<HomeView>
           onRequestHomeExperienceTour: startHomeExperienceTourFromGuide,
         ),
         backgroundColor: backgroundColor,
-        appBar: AppBar(
+        appBar: AppTopBar(
           backgroundColor: backgroundColor,
           elevation: 0,
           scrolledUnderElevation: 0,
@@ -181,7 +201,8 @@ class _HomeViewState extends State<HomeView>
             },
           ),
           actions: [
-            HomeCampusToggle(settingsViewModel: _settingsViewModel),
+            if (!isInStatusBarRow)
+              HomeCampusToggle(settingsViewModel: _settingsViewModel),
           ],
         ),
         body: SingleChildScrollView(
@@ -189,9 +210,20 @@ class _HomeViewState extends State<HomeView>
           physics: const BouncingScrollPhysics(),
           child: Column(
             children: [
-              // 최신 공지 영역
-              HomeNoticeSection(noticeViewModel: noticeViewModel),
-              const SizedBox(height: 12),
+              // 캠퍼스 날씨 한 줄과 최신 공지
+              if (isInStatusBarRow)
+                Row(
+                  children: [
+                    Expanded(child: _buildWeatherAndNotice(rightGap: 12)),
+                    HomeCampusToggle(
+                      settingsViewModel: _settingsViewModel,
+                      axis: Axis.vertical,
+                    ),
+                  ],
+                )
+              else
+                _buildWeatherAndNotice(rightGap: 20),
+              const SizedBox(height: 16),
               Container(
                 key: _upcomingWidgetKey,
                 child: Obx(

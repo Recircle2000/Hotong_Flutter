@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_naver_map/flutter_naver_map.dart';
 import 'package:get/get.dart';
+import 'package:hsro/core/utils/status_bar_space.dart';
 import 'package:hsro/app/app.dart';
 import 'package:hsro/core/network/authenticated_api_client.dart';
 import 'package:hsro/core/services/auth_service.dart';
@@ -83,6 +84,9 @@ void main() async {
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
+
+  // 상태바 옆 빈자리 확인 (iPhone Duo)
+  await StatusBarSpace.init();
 
   // Settings ViewModel 등록
   Get.put(SettingsViewModel(), permanent: true);

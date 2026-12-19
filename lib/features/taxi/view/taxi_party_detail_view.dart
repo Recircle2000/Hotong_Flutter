@@ -14,6 +14,7 @@ import 'package:hsro/features/taxi/widgets/taxi_block_sheet.dart';
 import 'package:hsro/features/taxi/widgets/taxi_confirm_dialog.dart';
 import 'package:hsro/features/taxi/widgets/taxi_report_sheet.dart';
 import 'package:hsro/features/taxi/widgets/taxi_theme.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 import 'package:intl/intl.dart';
 
@@ -303,7 +304,7 @@ class TaxiPartyDetailViewState extends State<TaxiPartyDetailView> {
     final party = controller.party.value;
     return Scaffold(
       appBar: widget.showAppBar
-          ? AppBar(
+          ? AppTopBar(
               leadingWidth: TaxiAppBarLeading.width,
               leading: TaxiAppBarLeading(
                 back: widget.embedded

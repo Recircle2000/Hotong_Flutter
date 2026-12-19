@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:insta_image_viewer/insta_image_viewer.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -22,7 +23,7 @@ class EmergencyNoticeDetailView extends StatelessWidget {
     final categoryLabel = _emergencyNoticeCategoryLabel(notice.category);
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text('공지사항'),
         centerTitle: true,
       ),

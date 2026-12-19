@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hsro/features/taxi/repository/taxi_repository.dart';
 import 'package:hsro/features/taxi/widgets/taxi_theme.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// 택시팟 이용약관 전문(노션). 비어 있으면 '전문 보기' 버튼을 숨긴다.
@@ -82,7 +83,7 @@ class _TaxiTermsViewState extends State<TaxiTermsView> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppTopBar(
           centerTitle: true,
           title: const Text('택시팟 이용약관'),
           leading: IconButton(

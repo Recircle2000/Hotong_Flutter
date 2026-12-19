@@ -13,6 +13,7 @@ import 'package:hsro/features/taxi/widgets/taxi_app_bar_leading.dart';
 import 'package:hsro/features/taxi/widgets/taxi_block_sheet.dart';
 import 'package:hsro/features/taxi/widgets/taxi_report_sheet.dart';
 import 'package:hsro/features/taxi/widgets/taxi_theme.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:intl/intl.dart';
 
 class TaxiChatView extends StatefulWidget {
@@ -265,7 +266,7 @@ class _TaxiChatViewState extends State<TaxiChatView> {
     ].join(' · ');
 
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         toolbarHeight: 72,
         titleSpacing: 4,
         leadingWidth: TaxiAppBarLeading.width,

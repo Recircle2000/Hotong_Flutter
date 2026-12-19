@@ -5,6 +5,7 @@ import 'package:hsro/features/taxi/viewmodel/taxi_home_viewmodel.dart';
 import 'package:hsro/features/taxi/widgets/taxi_app_bar_leading.dart';
 import 'package:hsro/features/taxi/widgets/taxi_party_card.dart';
 import 'package:hsro/features/taxi/widgets/taxi_theme.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 
 /// 최근 30일 동안 참여한 택시팟 목록.
 class TaxiPartyHistoryView extends StatelessWidget {
@@ -20,7 +21,7 @@ class TaxiPartyHistoryView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text('파티 이용 기록'),
         centerTitle: true,
         leadingWidth: TaxiAppBarLeading.width,
