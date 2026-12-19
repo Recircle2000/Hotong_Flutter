@@ -25,6 +25,7 @@ import 'package:hsro/features/taxi/widgets/taxi_app_bar_leading.dart';
 import 'package:hsro/features/taxi/widgets/taxi_confirm_dialog.dart';
 import 'package:hsro/features/taxi/widgets/taxi_sanction_notice.dart';
 import 'package:hsro/features/taxi/widgets/taxi_tab_bar.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 
 class TaxiHomeView extends StatefulWidget {
   const TaxiHomeView({
@@ -417,7 +418,7 @@ class _TaxiHomeViewState extends State<TaxiHomeView> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppTopBar(
           title: Text(TaxiTabBar.labels[_index]),
           centerTitle: true,
           leadingWidth: TaxiAppBarLeading.width,

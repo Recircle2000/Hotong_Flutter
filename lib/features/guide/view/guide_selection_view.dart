@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/guide/view/city_bus_guide_view.dart';
 import 'package:hsro/features/guide/view/shuttle_guide_view.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 
 class GuideSelectionView extends StatelessWidget {
@@ -14,7 +15,7 @@ class GuideSelectionView extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(
           '이용 가이드',
           style: TextStyle(

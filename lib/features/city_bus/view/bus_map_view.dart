@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:hsro/features/city_bus/models/city_bus_share.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/link_share_button.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -121,7 +122,7 @@ class _BusMapViewState extends State<BusMapView> {
 
     return Scaffold(
       backgroundColor: surfaceColor,
-      appBar: AppBar(
+      appBar: AppTopBar(
         backgroundColor: surfaceColor,
         surfaceTintColor: Colors.transparent,
         title: Obx(() {

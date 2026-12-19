@@ -9,6 +9,7 @@ import 'package:hsro/features/taxi/widgets/taxi_app_bar_leading.dart';
 import 'package:hsro/features/taxi/widgets/taxi_departure_time_card.dart';
 import 'package:hsro/features/taxi/widgets/taxi_location_field.dart';
 import 'package:hsro/features/taxi/widgets/taxi_theme.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 import 'package:intl/intl.dart';
 
@@ -273,7 +274,7 @@ class TaxiPartyCreateViewState extends State<TaxiPartyCreateView> {
       child: Scaffold(
         appBar: widget.embedded
             ? null
-            : AppBar(
+            : AppTopBar(
                 centerTitle: true,
                 title: const Text('택시팟 만들기'),
                 leadingWidth: TaxiAppBarLeading.width,

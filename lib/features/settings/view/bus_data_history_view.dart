@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import 'package:hsro/core/repository/bus_data_history_repository.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 
 /// 설정 > 앱 정보에서 시내버스 시간표·노선 줄을 누르면 여는 변경이력 표.
@@ -44,7 +45,7 @@ class _BusDataHistoryViewState extends State<BusDataHistoryView> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(
           _title,
           style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),

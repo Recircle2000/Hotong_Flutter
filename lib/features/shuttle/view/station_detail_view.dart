@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:insta_image_viewer/insta_image_viewer.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -178,7 +179,7 @@ class _StationDetailViewState extends State<StationDetailView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text('정류장 정보'),
       ),
       body: Obx(() {

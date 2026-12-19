@@ -9,9 +9,16 @@ import 'package:hsro/shared/widgets/scale_button.dart';
 
 /// 홈 앱바 아래 날씨 한 줄. 보여줄 값이 없으면 자리도 차지하지 않는다.
 class HomeWeatherRow extends StatelessWidget {
-  const HomeWeatherRow({super.key, required this.viewModel});
+  const HomeWeatherRow({
+    super.key,
+    required this.viewModel,
+    this.rightGap = 20,
+  });
 
   final WeatherViewModel viewModel;
+
+  /// 오른쪽 여백. 공지 카드와 같은 값을 준다.
+  final double rightGap;
 
   @override
   Widget build(BuildContext context) {
@@ -24,16 +31,17 @@ class HomeWeatherRow extends StatelessWidget {
       child: Obx(() {
         final weather = viewModel.visible.value;
         if (weather == null) return const SizedBox(width: double.infinity);
-        return _WeatherRow(weather: weather);
+        return _WeatherRow(weather: weather, rightGap: rightGap);
       }),
     );
   }
 }
 
 class _WeatherRow extends StatelessWidget {
-  const _WeatherRow({required this.weather});
+  const _WeatherRow({required this.weather, required this.rightGap});
 
   final CurrentWeather weather;
+  final double rightGap;
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +53,8 @@ class _WeatherRow extends StatelessWidget {
         child: Container(
           color: Colors.transparent,
           constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.only(left: 20, right: 32),
+          // 화살표를 공지 카드의 화살표와 세로로 맞춘다.
+          padding: EdgeInsets.only(left: 20, right: rightGap + 12),
           child: Row(
             children: [
               AnimatedWeatherIcon(

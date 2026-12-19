@@ -4,6 +4,7 @@ import 'package:hsro/features/taxi/repository/taxi_repository.dart';
 import 'package:hsro/features/taxi/widgets/taxi_confirm_dialog.dart';
 import 'package:hsro/features/taxi/widgets/taxi_notice.dart';
 import 'package:hsro/features/taxi/widgets/taxi_theme.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:intl/intl.dart';
 
 /// 내가 차단한 참여자 목록. 익명이라 차단 당시의 팟과 라벨로 보여주고 해제할 수 있다.
@@ -67,7 +68,7 @@ class _TaxiBlockListViewState extends State<TaxiBlockListView> {
     final theme = Theme.of(context);
     final blocks = _blocks;
     return Scaffold(
-      appBar: AppBar(centerTitle: true, title: const Text('차단 목록')),
+      appBar: AppTopBar(centerTitle: true, title: const Text('차단 목록')),
       body: _error != null
           ? TaxiNotice(message: _error!, showRetry: true, onRetry: _load)
           : blocks == null

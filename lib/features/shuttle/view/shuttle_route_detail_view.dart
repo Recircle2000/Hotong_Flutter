@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'dart:io' show Platform;
 import 'package:get/get.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
@@ -93,7 +94,7 @@ class _ShuttleRouteDetailViewState extends State<ShuttleRouteDetailView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text(
           '노선 상세 정보',
           style: TextStyle(fontWeight: FontWeight.w600),

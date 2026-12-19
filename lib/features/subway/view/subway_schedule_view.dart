@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:hsro/features/subway/models/subway_schedule_model.dart';
 import 'package:hsro/features/subway/viewmodel/subway_schedule_viewmodel.dart';
 import 'package:hsro/features/subway/widgets/subway_segmented_control.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 
 class SubwayScheduleView extends StatefulWidget {
   final String? initialStationName;
@@ -80,7 +81,7 @@ class _SubwayScheduleViewState extends State<SubwayScheduleView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text(
           '지하철 시간표',
           style: TextStyle(fontWeight: FontWeight.w600),

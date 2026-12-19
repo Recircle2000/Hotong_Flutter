@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'dart:io' show Platform;
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:intl/intl.dart';
 import 'package:tutorial_coach_mark/tutorial_coach_mark.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -85,7 +86,7 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
       return _buildJourneyScaffold(context);
     }
     return Scaffold(
-      appBar: AppBar(title: Text('노선별 시간표')),
+      appBar: AppTopBar(title: Text('노선별 시간표')),
       body: SafeArea(
         child: Column(
           children: [
@@ -227,7 +228,7 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
 
   Widget _buildJourneyScaffold(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('셔틀버스 찾기')),
+      appBar: AppTopBar(title: const Text('셔틀버스 찾기')),
       bottomNavigationBar: _buildJourneySearchBar(context),
       body: SafeArea(
         child: Column(

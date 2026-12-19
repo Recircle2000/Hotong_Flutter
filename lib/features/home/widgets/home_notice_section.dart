@@ -11,14 +11,16 @@ class HomeNoticeSection extends StatelessWidget {
   const HomeNoticeSection({
     super.key,
     required this.noticeViewModel,
+    this.rightGap = 20,
   });
 
   final NoticeViewModel noticeViewModel;
+  final double rightGap;
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+      padding: EdgeInsets.fromLTRB(20, 4, rightGap, 0),
       child: ScaleButton(
         // 전체보기 버튼이 따로 없으므로 지난 공지도 볼 수 있게 목록으로 보낸다.
         onTap: () {

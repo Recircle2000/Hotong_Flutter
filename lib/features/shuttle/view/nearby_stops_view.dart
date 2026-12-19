@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:intl/intl.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/home/view/home_view.dart';
@@ -116,7 +117,7 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text('정류장 시간표'),
         actions: [
           IconButton(

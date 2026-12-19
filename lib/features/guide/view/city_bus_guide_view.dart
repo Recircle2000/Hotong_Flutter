@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/city_bus/view/grouped_bus_view.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 
 class CityBusGuideView extends StatefulWidget {
@@ -86,7 +87,7 @@ class _CityBusGuideViewState extends State<CityBusGuideView> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(
           _selectedCampusIndex == 0 ? '천안캠퍼스 시내버스' : '아산캠퍼스 시내버스',
           style: TextStyle(

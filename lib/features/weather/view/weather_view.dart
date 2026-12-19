@@ -9,6 +9,7 @@ import 'package:hsro/features/weather/viewmodel/weather_forecast_viewmodel.dart'
 import 'package:hsro/features/weather/widgets/animated_weather_icon.dart';
 import 'package:hsro/features/weather/widgets/weather_daily_card.dart';
 import 'package:hsro/features/weather/widgets/weather_hourly_card.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/skeleton.dart';
 
 /// 캠퍼스 날씨 상세: 현재, 시간별 48시간, 요일별 7일
@@ -53,13 +54,18 @@ class _WeatherViewState extends State<WeatherView> {
 
   @override
   Widget build(BuildContext context) {
+    // 앱바가 상태바 줄로 올라가면 토글은 현재 날씨 오른쪽에 세로로 세운다.
+    final isInStatusBarRow = StatusBarRowScope.widthOf(context) != null;
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: const Text(
           '캠퍼스 날씨',
           style: TextStyle(fontWeight: FontWeight.w600),
         ),
-        actions: [HomeCampusToggle(settingsViewModel: _viewModel.settings)],
+        actions: [
+          if (!isInStatusBarRow)
+            HomeCampusToggle(settingsViewModel: _viewModel.settings),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: _refresh,
@@ -72,26 +78,41 @@ class _WeatherViewState extends State<WeatherView> {
             24 + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
-            Obx(() {
-              final forecast = _viewModel.forecast.value;
-              if (forecast == null) {
-                return _viewModel.hasError.value
-                    ? _Notice(
-                        text: '날씨를 불러오지 못했어요',
-                        onRetry: _viewModel.load,
-                      )
-                    : const _WeatherSkeleton();
-              }
-              if (!forecast.available) {
-                return const _Notice(text: '지금은 날씨를 볼 수 없어요');
-              }
-              return _Forecast(
-                // 캠퍼스를 바꾸면 시간별 목록을 처음부터 보여준다.
-                key: ValueKey(_viewModel.settings.selectedCampus.value),
-                forecast: forecast,
-                now: (widget.now ?? DateTime.now)(),
-              );
-            }),
+            Stack(
+              children: [
+                Obx(() {
+                  final forecast = _viewModel.forecast.value;
+                  if (forecast == null) {
+                    return _viewModel.hasError.value
+                        ? _Notice(
+                            text: '날씨를 불러오지 못했어요',
+                            onRetry: _viewModel.load,
+                          )
+                        : const _WeatherSkeleton();
+                  }
+                  if (!forecast.available) {
+                    return const _Notice(text: '지금은 날씨를 볼 수 없어요');
+                  }
+                  return _Forecast(
+                    // 캠퍼스를 바꾸면 시간별 목록을 처음부터 보여준다.
+                    key: ValueKey(_viewModel.settings.selectedCampus.value),
+                    forecast: forecast,
+                    now: (widget.now ?? DateTime.now)(),
+                    headerRightGap: isInStatusBarRow ? 76 : 0,
+                  );
+                }),
+                if (isInStatusBarRow)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: HomeCampusToggle(
+                      settingsViewModel: _viewModel.settings,
+                      axis: Axis.vertical,
+                      rightGap: 0,
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),
@@ -100,8 +121,15 @@ class _WeatherViewState extends State<WeatherView> {
 }
 
 class _Forecast extends StatelessWidget {
-  const _Forecast({super.key, required this.forecast, required this.now});
+  const _Forecast({
+    super.key,
+    required this.forecast,
+    required this.now,
+    required this.headerRightGap,
+  });
 
+  /// 현재 날씨 오른쪽에 세로 토글이 들어갈 자리
+  final double headerRightGap;
   final WeatherForecast forecast;
   final DateTime now;
 
@@ -125,9 +153,12 @@ class _Forecast extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (current != null)
-          _Current(
-            current: current,
-            today: forecast.daily.isEmpty ? null : forecast.daily.first,
+          Padding(
+            padding: EdgeInsets.only(right: headerRightGap),
+            child: _Current(
+              current: current,
+              today: forecast.daily.isEmpty ? null : forecast.daily.first,
+            ),
           ),
         if (forecast.hourly.isNotEmpty) ...[
           const _SectionTitle('시간별 예보'),

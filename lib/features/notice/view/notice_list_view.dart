@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:flutter/services.dart';
 import 'package:hsro/features/notice/view/notice_detail_view.dart';
 import 'package:hsro/features/notice/viewmodel/notice_viewmodel.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 
 class NoticeListView extends GetView<NoticeViewModel> {
   const NoticeListView({super.key});
@@ -14,7 +15,7 @@ class NoticeListView extends GetView<NoticeViewModel> {
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      appBar: AppBar(
+      appBar: AppTopBar(
         title: Text(
           '공지사항',
           style: theme.appBarTheme.titleTextStyle,
