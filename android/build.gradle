@@ -9,6 +9,16 @@ rootProject.buildDir = "../build"
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
 }
+// 일부 플러그인(fluttertoast 등)은 compileSdk 33에 고정돼 있어 AndroidX AAR 검사에 걸린다.
+subprojects {
+    project.plugins.withId("com.android.library") {
+        project.androidComponents.finalizeDsl { android ->
+            if (android.compileSdk != null && android.compileSdk < 36) {
+                android.compileSdk = 36
+            }
+        }
+    }
+}
 subprojects {
     project.evaluationDependsOn(":app")
 }
