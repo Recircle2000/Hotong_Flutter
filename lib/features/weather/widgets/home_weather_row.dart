@@ -4,7 +4,7 @@ import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/features/weather/models/weather_models.dart';
 import 'package:hsro/features/weather/view/weather_view.dart';
 import 'package:hsro/features/weather/viewmodel/weather_viewmodel.dart';
-import 'package:hsro/features/weather/widgets/weather_icon.dart';
+import 'package:hsro/features/weather/widgets/animated_weather_icon.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 
 /// 홈 앱바 아래 날씨 한 줄. 보여줄 값이 없으면 자리도 차지하지 않는다.
@@ -45,10 +45,10 @@ class _WeatherRow extends StatelessWidget {
         child: Container(
           color: Colors.transparent,
           constraints: const BoxConstraints(minHeight: 44),
-          padding: const EdgeInsets.only(left: 22, right: 32),
+          padding: const EdgeInsets.only(left: 20, right: 32),
           child: Row(
             children: [
-              WeatherIcon(
+              AnimatedWeatherIcon(
                 condition: weather.displayCondition,
                 isDay: weather.isDay,
               ),

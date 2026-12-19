@@ -44,7 +44,9 @@ void main() {
       temperature: 6,
       condition: WeatherCondition.cloudy,
     );
-    await tester.pumpAndSettle();
+    // 아이콘이 계속 움직이므로 pumpAndSettle을 쓰지 않는다.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('6°'), findsOneWidget);
     expect(find.text('흐림'), findsOneWidget);
     expect(

@@ -6,9 +6,9 @@ import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
 import 'package:hsro/features/weather/models/weather_models.dart';
 import 'package:hsro/features/weather/repository/weather_repository.dart';
 import 'package:hsro/features/weather/viewmodel/weather_forecast_viewmodel.dart';
+import 'package:hsro/features/weather/widgets/animated_weather_icon.dart';
 import 'package:hsro/features/weather/widgets/weather_daily_card.dart';
 import 'package:hsro/features/weather/widgets/weather_hourly_card.dart';
-import 'package:hsro/features/weather/widgets/weather_icon.dart';
 import 'package:hsro/shared/widgets/skeleton.dart';
 
 /// 캠퍼스 날씨 상세: 현재, 시간별 48시간, 요일별 7일
@@ -203,10 +203,10 @@ class _Current extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              WeatherIcon(
+              AnimatedWeatherIcon(
                 condition: current.condition,
                 isDay: current.isDay,
-                size: 52,
+                size: 60,
               ),
               const SizedBox(width: 16),
               Text(

@@ -32,7 +32,11 @@ class WeatherIcon extends StatelessWidget {
         WeatherCondition.unknown => PhosphorIconsRegular.question,
       };
 
-  Color _color(BuildContext context) {
+  static Color colorOf(
+    BuildContext context,
+    WeatherCondition condition, {
+    bool isDay = true,
+  }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return switch (condition) {
       WeatherCondition.clear || WeatherCondition.partlyCloudy when isDay =>
@@ -53,7 +57,7 @@ class WeatherIcon extends StatelessWidget {
   Widget build(BuildContext context) => Icon(
     iconOf(condition, isDay: isDay),
     size: size,
-    color: _color(context),
+    color: colorOf(context, condition, isDay: isDay),
     semanticLabel: condition.label,
   );
 }
