@@ -119,7 +119,7 @@ class _WeatherHourlyCardState extends State<WeatherHourlyCard> {
         children: [
           // 옆으로 밀어도 그대로 있는 안내 칸
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 10, 16),
+            padding: const EdgeInsets.fromLTRB(16, 16, 12, 16),
             child: _HourColumn(
               alignment: CrossAxisAlignment.start,
               time: ValueListenableBuilder<int>(
@@ -251,6 +251,7 @@ class _HourColumn extends StatelessWidget {
   );
 }
 
-String temperatureText(int? value) => value == null ? '-' : '$value°';
+String temperatureText(int? value) =>
+    value == null ? '-' : (value < 0 ? '−${-value}°' : '$value°');
 
 String percentText(int? value) => value == null ? '-' : '$value%';

@@ -98,7 +98,7 @@ void main() {
 
   testWidgets('현재·시간별·요일별 예보와 출처를 보여준다', (tester) async {
     await pump(tester, _FakeRepository((_) async => forecast));
-    expect(find.text('최저 -5° · 최고 -'), findsOneWidget);
+    expect(find.text('최저 −5° · 최고 -'), findsOneWidget);
     expect(find.text('습도 80% · 바람 2.0m/s'), findsOneWidget);
     expect(find.text('내일'), findsOneWidget);
     // 자정 칸은 '0시' 대신 날짜를 적고, 고정된 날짜와 같은 줄에 놓인다.

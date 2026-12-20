@@ -89,7 +89,7 @@ class WeatherDailyCard extends StatelessWidget {
     return Column(
       children: [
         WeatherIcon(condition: condition),
-        const SizedBox(height: 2),
+        const SizedBox(height: 4),
         Text(percentText(probability), style: small),
       ],
     );

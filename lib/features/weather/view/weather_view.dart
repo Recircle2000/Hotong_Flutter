@@ -58,6 +58,7 @@ class _WeatherViewState extends State<WeatherView> {
     final isInStatusBarRow = StatusBarRowScope.widthOf(context) != null;
     return Scaffold(
       appBar: AppTopBar(
+        centerTitle: false,
         title: const Text(
           '캠퍼스 날씨',
           style: TextStyle(fontWeight: FontWeight.w600),
@@ -238,6 +239,7 @@ class _Current extends StatelessWidget {
                 condition: current.condition,
                 isDay: current.isDay,
                 size: 60,
+                interactive: true,
               ),
               const SizedBox(width: 16),
               Text(
