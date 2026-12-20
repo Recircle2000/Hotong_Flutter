@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:hsro/core/utils/platform_utils.dart';
 import 'package:hsro/features/home/widgets/home_campus_toggle.dart';
 import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
@@ -165,21 +166,182 @@ class _Forecast extends StatelessWidget {
           const _SectionTitle('시간별 예보'),
           WeatherHourlyCard(hours: forecast.hourly, now: now),
         ],
+        const SizedBox(height: 12),
+        if (forecast.isStale) Text('업데이트가 늦어지고 있어요', style: caption),
+        _SourceInfoRow(
+          forecast: forecast,
+          updatedAt: observedAt ?? issuedAt,
+          clock: _clock,
+          style: caption,
+        ),
         if (forecast.daily.isNotEmpty) ...[
           const _SectionTitle('요일별 예보'),
           WeatherDailyCard(days: forecast.daily, now: now),
         ],
-        const SizedBox(height: 16),
-        if (forecast.isStale) Text('업데이트가 늦어지고 있어요', style: caption),
-        Text(
-          [
-            forecast.source,
-            if (observedAt != null) '${_clock(observedAt)} 관측',
-            if (issuedAt != null) '${_clock(issuedAt)} 예보 발표',
-          ].join(' · '),
-          style: caption,
-        ),
       ],
+    );
+  }
+}
+
+class _SourceInfoRow extends StatelessWidget {
+  const _SourceInfoRow({
+    required this.forecast,
+    required this.updatedAt,
+    required this.clock,
+    required this.style,
+  });
+
+  final WeatherForecast forecast;
+  final DateTime? updatedAt;
+  final String Function(DateTime) clock;
+  final TextStyle style;
+
+  Future<void> _showDetail(BuildContext context) async {
+    final observedAt = forecast.observedAt;
+    final issuedAt = forecast.shortTermIssuedAt;
+    final lines = [
+      '출처: ${forecast.source}',
+      if (observedAt != null) '현재 날씨: ${clock(observedAt)} 관측',
+      if (issuedAt != null) '예보 발표: ${clock(issuedAt)} 발표',
+      '',
+      '현재 날씨는 매 정시에 관측되고, 시간별·요일별 예보는 3시간마다 발표됩니다.',
+      if (forecast.isStale) '현재 업데이트가 평소보다 늦어지고 있어요.',
+    ];
+
+    final didShowNativeDialog = await PlatformUtils.showIOSNativeAlertDialog(
+      title: '날씨 정보 안내',
+      message: lines.join('\n'),
+    );
+    if (didShowNativeDialog || !context.mounted) {
+      return;
+    }
+
+    final labelStyle = TextStyle(
+      fontSize: 13,
+      color: UpcomingDepartureColors.secondary(context),
+    );
+    final valueStyle = TextStyle(
+      fontSize: 13,
+      fontWeight: FontWeight.w500,
+      color: UpcomingDepartureColors.title(context),
+      fontFeatures: tabularFigures,
+    );
+
+    Widget detailRow(String label, String value) => Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          SizedBox(width: 72, child: Text(label, style: labelStyle)),
+          Expanded(child: Text(value, style: valueStyle)),
+        ],
+      ),
+    );
+
+    showDialog<void>(
+      context: context,
+      builder: (context) {
+        final titleColor = UpcomingDepartureColors.title(context);
+        return AlertDialog(
+          backgroundColor: UpcomingDepartureColors.card(context),
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: UpcomingDepartureColors.hairline(context)),
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+          contentPadding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          title: Text(
+            '날씨 정보 안내',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: titleColor,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              detailRow('출처', forecast.source),
+              if (observedAt != null)
+                detailRow('현재 날씨', '${clock(observedAt)} 관측'),
+              if (issuedAt != null) detailRow('예보 발표', '${clock(issuedAt)} 발표'),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Divider(
+                  height: 1,
+                  thickness: 1,
+                  color: UpcomingDepartureColors.hairline(context),
+                ),
+              ),
+              Text(
+                '현재 날씨는 매 정시에 관측되고, 시간별·요일별 예보는 3시간마다 발표됩니다.',
+                style: labelStyle.copyWith(height: 1.5),
+              ),
+              if (forecast.isStale) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '현재 업데이트가 평소보다 늦어지고 있어요.',
+                  style: labelStyle.copyWith(height: 1.5),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              style: TextButton.styleFrom(
+                foregroundColor: titleColor,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+              ),
+              child: const Text(
+                '확인',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final label = [
+      forecast.source,
+      if (updatedAt != null) '${clock(updatedAt!)} 업데이트',
+    ].join(' · ');
+
+    return Semantics(
+      button: true,
+      label: '$label, 자세히 보기',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _showDetail(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: Text(label, style: style)),
+              const SizedBox(width: 2),
+              Icon(
+                Icons.chevron_right,
+                size: 16,
+                color: UpcomingDepartureColors.muted(context),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:hsro/features/home/widgets/home_notice_section.dart';
 import 'package:hsro/features/notice/models/notice_model.dart';
 import 'package:hsro/features/notice/repository/notice_repository.dart';
+import 'package:hsro/features/notice/view/notice_detail_view.dart';
 import 'package:hsro/features/notice/view/notice_list_view.dart';
 import 'package:hsro/features/notice/viewmodel/notice_viewmodel.dart';
 import 'package:hsro/features/settings/viewmodel/settings_viewmodel.dart';
@@ -55,7 +56,7 @@ void main() {
     );
   });
 
-  testWidgets('공지 한 줄을 누르면 목록으로 간다', (tester) async {
+  testWidgets('공지 제목을 누르면 원문으로 가고 오른쪽 화살표를 누르면 목록으로 간다', (tester) async {
     final viewModel = Get.put(
       NoticeViewModel(noticeRepository: _FakeNoticeRepository()),
     );
@@ -65,10 +66,18 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('공지'), findsOneWidget);
+    expect(find.text('공지'), findsNothing);
     expect(find.text('전체보기'), findsNothing);
+    expect(find.text('동계방학 안내'), findsOneWidget);
 
-    await tester.tap(find.text('공지'));
+    await tester.tap(find.text('동계방학 안내'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NoticeDetailView), findsOneWidget);
+
+    Get.back();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.chevron_right));
     await tester.pumpAndSettle();
     expect(find.byType(NoticeListView), findsOneWidget);
   });
