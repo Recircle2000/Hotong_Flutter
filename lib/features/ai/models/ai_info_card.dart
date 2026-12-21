@@ -1,3 +1,4 @@
+import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
 import 'package:hsro/features/notice/models/notice_model.dart';
 import 'package:hsro/features/weather/models/weather_models.dart';
 
@@ -32,6 +33,9 @@ class AiShuttleJourneyCard extends AiInfoCard {
     required this.journeys,
     this.lastDeparture,
     this.afterTime,
+    this.arriveBy,
+    this.intent = ShuttleQueryIntent.next,
+    this.matchingCount,
   });
 
   final String origin;
@@ -42,6 +46,9 @@ class AiShuttleJourneyCard extends AiInfoCard {
   final List<AiShuttleJourneyItem> journeys;
   final String? lastDeparture;
   final String? afterTime;
+  final String? arriveBy;
+  final ShuttleQueryIntent intent;
+  final int? matchingCount;
 }
 
 class AiShuttleDepartureItem {
@@ -67,6 +74,8 @@ class AiShuttleDeparturesCard extends AiInfoCard {
     required this.departures,
     this.lastDeparture,
     this.afterTime,
+    this.intent = ShuttleQueryIntent.next,
+    this.matchingCount,
   });
 
   final String campus;
@@ -76,6 +85,8 @@ class AiShuttleDeparturesCard extends AiInfoCard {
   final List<AiShuttleDepartureItem> departures;
   final String? lastDeparture;
   final String? afterTime;
+  final ShuttleQueryIntent intent;
+  final int? matchingCount;
 }
 
 class AiCityBusItem {
@@ -83,15 +94,41 @@ class AiCityBusItem {
     required this.routeName,
     required this.destination,
     required this.departureTime,
+    this.origin,
     this.minutesLeft,
     this.isLastBus = false,
+    this.isTerminusDeparture = true,
   });
 
   final String routeName;
   final String destination;
   final String departureTime;
+
+  /// 시간표의 실제 기점 출발지 (예: "천안아산역", "탕정면사무소 지중해마을").
+  final String? origin;
   final int? minutesLeft;
   final bool isLastBus;
+
+  /// false면 사용자가 묻는 정류장이 기점이 아니라 경유지라, 출발 시각이 기점 기준임을 뜻한다.
+  final bool isTerminusDeparture;
+}
+
+class AiCityBusLiveItem {
+  const AiCityBusLiveItem({
+    required this.routeName,
+    required this.currentStation,
+    required this.statusLabel,
+    required this.destination,
+    this.targetStopName,
+    this.stopsUntilTarget,
+  });
+
+  final String routeName;
+  final String currentStation;
+  final String statusLabel;
+  final String destination;
+  final String? targetStopName;
+  final int? stopsUntilTarget;
 }
 
 class AiCityBusCard extends AiInfoCard {
@@ -102,6 +139,14 @@ class AiCityBusCard extends AiInfoCard {
     this.destinationFilter,
     this.lastDeparture,
     this.realtimeCount = 0,
+    this.livePositions = const [],
+    this.isHeadingToCampus = false,
+    this.locationMode = false,
+    this.referenceStopName,
+    this.intent = ShuttleQueryIntent.next,
+    this.afterTime,
+    this.matchingCount,
+    this.routeNote,
   });
 
   final String campus;
@@ -110,6 +155,18 @@ class AiCityBusCard extends AiInfoCard {
   final String? destinationFilter;
   final String? lastDeparture;
   final int realtimeCount;
+  final List<AiCityBusLiveItem> livePositions;
+  final bool isHeadingToCampus;
+
+  /// true면 기점 시간표 대신 실시간 버스 위치 정보를 메인으로 표시한다.
+  final bool locationMode;
+
+  /// 실시간 남은 정거장 수를 계산한 기준 정류장명 (예: "종합터미널", "아산역 건너", "호서대(천안)").
+  final String? referenceStopName;
+  final ShuttleQueryIntent intent;
+  final String? afterTime;
+  final int? matchingCount;
+  final String? routeNote;
 }
 
 class AiSubwayTrainItem {

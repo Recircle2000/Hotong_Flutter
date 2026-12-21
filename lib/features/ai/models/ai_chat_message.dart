@@ -22,10 +22,22 @@ class AiClarification {
   const AiClarification({
     required this.question,
     required this.suggestions,
+    this.locationBadge,
+    this.switchLabel,
+    this.alternate,
   });
 
   final String question;
   final List<AiSuggestion> suggestions;
+
+  /// 현재 위치 자동 대입 시 헤더에 표시하는 배지 (예: '천안아산역 · 120m').
+  final String? locationBadge;
+
+  /// 출발지를 1탭으로 전환하는 버튼 라벨 (예: '아산캠퍼스로 변경').
+  final String? switchLabel;
+
+  /// [switchLabel] 탭 시 즉시 교체할 대체 역질문 상태.
+  final AiClarification? alternate;
 }
 
 class AiThoughtStep {

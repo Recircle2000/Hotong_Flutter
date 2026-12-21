@@ -7,8 +7,11 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
+import 'package:hsro/features/ai/tools/ai_tools.dart';
 import 'package:hsro/features/ai/viewmodel/ai_chat_viewmodel.dart';
+import 'package:hsro/features/ai/widgets/ai_debug_location_sheet.dart';
 import 'package:hsro/features/ai/widgets/ai_info_cards.dart';
+import 'package:hsro/features/ai/widgets/ai_thinking_section.dart';
 import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
@@ -27,17 +30,11 @@ class _AiChatViewState extends State<AiChatView> {
   final ScrollController _scrollController = ScrollController();
   late final Worker _messagesWorker;
 
-  static const _quickPrompts = [
-    '곧 출발하는 셔틀 알려줘',
-    '곧 출발하는 시내버스 알려줘',
-    '다음 1호선 지하철 언제야?',
-    '오늘 캠퍼스 날씨랑 비 소식 알려줘',
-  ];
-
   @override
   void initState() {
     super.initState();
     widget.viewModel.ensureInitialized();
+    unawaited(widget.viewModel.refreshNearbyPlace());
     _messagesWorker = ever<List<AiChatMessage>>(
       widget.viewModel.messages,
       (_) => _scrollToBottom(),
@@ -81,6 +78,17 @@ class _AiChatViewState extends State<AiChatView> {
     await widget.viewModel.selectSuggestion(suggestion);
   }
 
+  Future<void> _openDebugLocationSheet() async {
+    if (!kDebugMode) return;
+    HapticFeedback.lightImpact();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => AiDebugLocationSheet(viewModel: widget.viewModel),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -121,6 +129,23 @@ class _AiChatViewState extends State<AiChatView> {
           ],
         ),
         actions: [
+          if (kDebugMode)
+            Obx(() {
+              final hasMock = widget.viewModel.debugLocationLabel.value != null;
+              return IconButton(
+                tooltip: '디버그 위치 설정',
+                icon: Icon(
+                  hasMock
+                      ? PhosphorIconsFill.mapPin
+                      : PhosphorIconsRegular.mapPin,
+                  size: 20,
+                  color: hasMock
+                      ? const Color(0xFF2563EB)
+                      : UpcomingDepartureColors.secondary(context),
+                ),
+                onPressed: _openDebugLocationSheet,
+              );
+            }),
           Obx(
             () => widget.viewModel.messages.isEmpty
                 ? const SizedBox.shrink()
@@ -144,9 +169,11 @@ class _AiChatViewState extends State<AiChatView> {
           Expanded(
             child: Obx(() {
               final items = widget.viewModel.messages;
+              final nearby = widget.viewModel.nearbyPlace.value;
               if (items.isEmpty) {
                 return _EmptyState(
-                  quickPrompts: _quickPrompts,
+                  quickPrompts: widget.viewModel.quickPrompts,
+                  nearbyPlace: nearby,
                   onSelect: _submit,
                 );
               }
@@ -160,7 +187,6 @@ class _AiChatViewState extends State<AiChatView> {
                   return _MessageBubble(
                     key: ValueKey(item.id),
                     message: item,
-                    onSelectSuggestion: _selectSuggestion,
                     onReverseShuttle: (card) => widget.viewModel
                         .reverseShuttleCard(messageId: item.id, card: card),
                   );
@@ -168,6 +194,33 @@ class _AiChatViewState extends State<AiChatView> {
               );
             }),
           ),
+          Obx(() {
+            final clarification = widget.viewModel.pendingClarification.value;
+            final busy = widget.viewModel.isGenerating.value;
+            return AnimatedSize(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.bottomCenter,
+              child: (clarification == null ||
+                      clarification.suggestions.isEmpty ||
+                      busy)
+                  ? const SizedBox.shrink()
+                  : _ClarificationTray(
+                      clarification: clarification,
+                      onSelect: _selectSuggestion,
+                      onSwitchOrigin: clarification.alternate != null
+                          ? () {
+                              HapticFeedback.selectionClick();
+                              widget.viewModel.switchClarificationOrigin();
+                            }
+                          : null,
+                      onDismiss: () {
+                        HapticFeedback.lightImpact();
+                        widget.viewModel.dismissClarification();
+                      },
+                    ),
+            );
+          }),
           _InputBar(
             controller: _inputController,
             viewModel: widget.viewModel,
@@ -187,9 +240,11 @@ class _EmptyState extends StatelessWidget {
   const _EmptyState({
     required this.quickPrompts,
     required this.onSelect,
+    this.nearbyPlace,
   });
 
   final List<String> quickPrompts;
+  final AiNearbyPlace? nearbyPlace;
   final ValueChanged<String> onSelect;
 
   @override
@@ -237,7 +292,42 @@ class _EmptyState extends StatelessWidget {
             color: secondaryColor,
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
+        if (nearbyPlace != null) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: hairline),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    PhosphorIconsRegular.mapPin,
+                    size: 13,
+                    color: secondaryColor,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '현재 위치 · ${nearbyPlace!.badgeText}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: secondaryColor,
+                      fontFeatures: tabularFigures,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ] else
+          const SizedBox(height: 4),
         for (final prompt in quickPrompts) ...[
           Material(
             color: cardColor,
@@ -288,20 +378,16 @@ class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     super.key,
     required this.message,
-    required this.onSelectSuggestion,
     required this.onReverseShuttle,
   });
 
   final AiChatMessage message;
-  final ValueChanged<AiSuggestion> onSelectSuggestion;
   final Future<void> Function(AiShuttleJourneyCard card) onReverseShuttle;
 
   @override
   Widget build(BuildContext context) {
     final isUser = message.role == AiMessageRole.user;
     final titleColor = UpcomingDepartureColors.title(context);
-    final cardColor = UpcomingDepartureColors.card(context);
-    final hairline = UpcomingDepartureColors.hairline(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final screenWidth = MediaQuery.sizeOf(context).width;
 
@@ -345,7 +431,7 @@ class _MessageBubble extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (showThinking) ...[
-          _ThinkingSection(
+          AiThinkingSection(
             isThinking: message.isThinking,
             steps: message.steps,
             startedAt: message.thinkingStartedAt,
@@ -417,527 +503,200 @@ class _MessageBubble extends StatelessWidget {
             ),
           ),
         ],
-        if (message.suggestions.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final chip in message.suggestions)
-                Material(
-                  color: cardColor,
-                  borderRadius: BorderRadius.circular(20),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => onSelectSuggestion(chip),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: hairline),
-                      ),
-                      child: Text(
-                        chip.label,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: titleColor,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
       ],
     );
   }
 }
 
-class _ThinkingSection extends StatefulWidget {
-  const _ThinkingSection({
-    required this.isThinking,
-    required this.steps,
-    this.startedAt,
-    this.duration,
+class _ClarificationTray extends StatelessWidget {
+  const _ClarificationTray({
+    required this.clarification,
+    required this.onSelect,
+    required this.onDismiss,
+    this.onSwitchOrigin,
   });
 
-  final bool isThinking;
-  final List<AiThoughtStep> steps;
-  final DateTime? startedAt;
-  final Duration? duration;
-
-  @override
-  State<_ThinkingSection> createState() => _ThinkingSectionState();
-}
-
-class _ThinkingSectionState extends State<_ThinkingSection> {
-  bool? _userExpanded;
-  Timer? _elapsedTimer;
-
-  bool get _isExpanded => _userExpanded ?? widget.isThinking;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncTimer();
-  }
-
-  @override
-  void didUpdateWidget(covariant _ThinkingSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncTimer();
-    // 생각이 끝나고 답변이 시작되면 사용자가 직접 열지 않은 경우 자동으로 접는다.
-    if (oldWidget.isThinking && !widget.isThinking && _userExpanded == null) {
-      setState(() {});
-    }
-  }
-
-  void _syncTimer() {
-    if (widget.isThinking && widget.startedAt != null) {
-      _elapsedTimer ??= Timer.periodic(
-        const Duration(milliseconds: 100),
-        (_) {
-          if (mounted) setState(() {});
-        },
-      );
-    } else {
-      _elapsedTimer?.cancel();
-      _elapsedTimer = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _elapsedTimer?.cancel();
-    super.dispose();
-  }
-
-  String _formatSeconds(Duration? d) {
-    if (d == null) return '';
-    return '${(d.inMilliseconds / 1000).toStringAsFixed(1)}초';
-  }
-
-  String _headerTitle() {
-    if (widget.isThinking) {
-      final running = widget.steps
-          .where((s) => s.status == AiThoughtStatus.running)
-          .lastOrNull;
-      final base = running?.label ?? '생각하는 중…';
-      final startedAt = widget.startedAt;
-      if (startedAt == null) return base;
-      final elapsed = DateTime.now().difference(startedAt);
-      if (elapsed.inMilliseconds < 100) return base;
-      return '$base · ${_formatSeconds(elapsed)}';
-    }
-
-    final toolCount = widget.steps.where((s) => s.isTool).length;
-    final dur = _formatSeconds(widget.duration);
-    final base = toolCount > 0 ? '앱 정보 $toolCount건 확인' : '생각 과정';
-    return dur.isEmpty ? base : '$base · $dur';
-  }
+  final AiClarification clarification;
+  final ValueChanged<AiSuggestion> onSelect;
+  final VoidCallback onDismiss;
+  final VoidCallback? onSwitchOrigin;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final titleColor = UpcomingDepartureColors.title(context);
     final secondaryColor = UpcomingDepartureColors.secondary(context);
     final mutedColor = UpcomingDepartureColors.muted(context);
+    final cardColor = UpcomingDepartureColors.card(context);
     final hairline = UpcomingDepartureColors.hairline(context);
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
-    final expanded = _isExpanded;
+    final isDark = theme.brightness == Brightness.dark;
+    final chipBg = theme.scaffoldBackgroundColor;
+    final hasQuestion = clarification.question.trim().isNotEmpty;
+    final hasLocationBadge = clarification.locationBadge != null;
+    final hasSwitch =
+        clarification.switchLabel != null && onSwitchOrigin != null;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Semantics(
-          button: true,
-          expanded: expanded,
-          label: _headerTitle(),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              setState(() {
-                _userExpanded = !expanded;
-              });
-            },
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _ThinkingLeadingIndicator(
-                    isThinking: widget.isThinking,
-                    disableAnimations: disableAnim,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+        decoration: BoxDecoration(
+          color: cardColor,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: hairline),
+          boxShadow: isDark
+              ? null
+              : [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    blurRadius: 12,
+                    offset: const Offset(0, -2),
                   ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      _headerTitle(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: secondaryColor,
-                        fontFeatures: tabularFigures,
+                ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hasLocationBadge || hasSwitch) ...[
+              Row(
+                children: [
+                  if (hasLocationBadge)
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            PhosphorIconsRegular.mapPin,
+                            size: 13,
+                            color: secondaryColor,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              clarification.locationBadge!,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: secondaryColor,
+                                fontFeatures: tabularFigures,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    const Spacer(),
+                  if (hasLocationBadge && hasSwitch) const Spacer(),
+                  if (hasSwitch)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: onSwitchOrigin,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        child: Text(
+                          clarification.switchLabel!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: secondaryColor,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  AnimatedRotation(
-                    turns: expanded ? 0.5 : 0,
-                    duration: disableAnim
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    child: Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 16,
-                      color: mutedColor,
+                  SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      tooltip: '닫기',
+                      icon: Icon(Icons.close, size: 17, color: mutedColor),
+                      onPressed: onDismiss,
                     ),
                   ),
                 ],
               ),
-            ),
-          ),
-        ),
-        AnimatedSize(
-          duration: disableAnim
-              ? Duration.zero
-              : const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-          alignment: Alignment.topLeft,
-          child: expanded && widget.steps.isNotEmpty
-              ? Container(
-                  margin: const EdgeInsets.only(top: 4, bottom: 2, left: 6),
-                  padding: const EdgeInsets.only(left: 12, top: 2, bottom: 2),
-                  decoration: BoxDecoration(
-                    border: Border(left: BorderSide(color: hairline, width: 1.5)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (var i = 0; i < widget.steps.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 6),
-                        _ThoughtStepRow(
-                          step: widget.steps[i],
-                          disableAnimations: disableAnim,
-                        ),
-                      ],
-                    ],
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-      ],
-    );
-  }
-}
-
-class _ThinkingLeadingIndicator extends StatefulWidget {
-  const _ThinkingLeadingIndicator({
-    required this.isThinking,
-    required this.disableAnimations,
-  });
-
-  final bool isThinking;
-  final bool disableAnimations;
-
-  @override
-  State<_ThinkingLeadingIndicator> createState() =>
-      _ThinkingLeadingIndicatorState();
-}
-
-class _ThinkingLeadingIndicatorState extends State<_ThinkingLeadingIndicator>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 900),
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(covariant _ThinkingLeadingIndicator oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _sync();
-  }
-
-  void _sync() {
-    if (widget.isThinking && !widget.disableAnimations) {
-      if (!_pulse.isAnimating) _pulse.repeat(reverse: true);
-    } else {
-      _pulse.stop();
-      _pulse.value = 1;
-    }
-  }
-
-  @override
-  void dispose() {
-    _pulse.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.isThinking) {
-      return Icon(
-        PhosphorIconsRegular.checkCircle,
-        size: 14,
-        color: UpcomingDepartureColors.muted(context),
-      );
-    }
-
-    final color = UpcomingDepartureColors.secondary(context);
-    return FadeTransition(
-      opacity: Tween<double>(begin: 0.35, end: 1.0).animate(_pulse),
-      child: Container(
-        width: 8,
-        height: 8,
-        margin: const EdgeInsets.symmetric(horizontal: 3),
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-      ),
-    );
-  }
-}
-
-class _ThoughtStepRow extends StatefulWidget {
-  const _ThoughtStepRow({
-    required this.step,
-    required this.disableAnimations,
-  });
-
-  final AiThoughtStep step;
-  final bool disableAnimations;
-
-  @override
-  State<_ThoughtStepRow> createState() => _ThoughtStepRowState();
-}
-
-class _ThoughtStepRowState extends State<_ThoughtStepRow> {
-  bool _showDebug = false;
-
-  String? _formatStepElapsed(Duration? d) {
-    if (d == null) return null;
-    final ms = d.inMilliseconds;
-    if (ms < 1000) return '${ms}ms';
-    return '${(ms / 1000).toStringAsFixed(1)}초';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final step = widget.step;
-    final secondaryColor = UpcomingDepartureColors.secondary(context);
-    final mutedColor = UpcomingDepartureColors.muted(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final elapsedText = step.status == AiThoughtStatus.running
-        ? null
-        : _formatStepElapsed(step.elapsed);
-    final hasDebug =
-        kDebugMode &&
-        ((step.debugInput != null && step.debugInput!.isNotEmpty) ||
-            (step.debugOutput != null && step.debugOutput!.isNotEmpty));
-
-    final Widget icon = switch (step.status) {
-      AiThoughtStatus.running => SizedBox(
-        width: 12,
-        height: 12,
-        child: widget.disableAnimations
-            ? Icon(PhosphorIconsRegular.circleDashed, size: 12, color: mutedColor)
-            : CircularProgressIndicator(
-                strokeWidth: 1.6,
-                color: secondaryColor,
-              ),
-      ),
-      AiThoughtStatus.done => Icon(
-        PhosphorIconsRegular.check,
-        size: 12,
-        color: mutedColor,
-      ),
-      AiThoughtStatus.failed => Icon(
-        PhosphorIconsRegular.warningCircle,
-        size: 12,
-        color: isDark ? const Color(0xFFFF8A80) : const Color(0xFFB42318),
-      ),
-    };
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: hasDebug
-              ? () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _showDebug = !_showDebug);
-                }
-              : null,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(padding: const EdgeInsets.only(top: 2), child: icon),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            step.label,
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.35,
-                              color: step.status == AiThoughtStatus.running
-                                  ? UpcomingDepartureColors.title(context)
-                                  : secondaryColor,
-                            ),
-                          ),
-                        ),
-                        if (elapsedText != null) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            elapsedText,
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 1.35,
-                              color: mutedColor,
-                              fontFeatures: tabularFigures,
-                            ),
-                          ),
-                        ],
-                        if (hasDebug) ...[
-                          const SizedBox(width: 6),
-                          Icon(
-                            _showDebug
-                                ? PhosphorIconsRegular.codeSimple
-                                : PhosphorIconsRegular.code,
-                            size: 13,
-                            color: _showDebug
-                                ? UpcomingDepartureColors.title(context)
-                                : mutedColor,
-                          ),
-                        ],
-                      ],
-                    ),
-                    if (step.detail != null && step.detail!.isNotEmpty)
-                      Text(
-                        step.detail!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          height: 1.35,
-                          color: mutedColor,
-                          fontFeatures: tabularFigures,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (hasDebug && _showDebug)
-          _DebugPromptBox(
-            debugInput: step.debugInput,
-            debugOutput: step.debugOutput,
-          ),
-      ],
-    );
-  }
-}
-
-class _DebugPromptBox extends StatelessWidget {
-  const _DebugPromptBox({this.debugInput, this.debugOutput});
-
-  final String? debugInput;
-  final String? debugOutput;
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xFF1A1C21) : const Color(0xFFF3F4F6);
-    final border = UpcomingDepartureColors.hairline(context);
-    final labelColor = UpcomingDepartureColors.muted(context);
-    final codeColor = UpcomingDepartureColors.title(context);
-
-    final fullPayload = [
-      if (debugInput != null && debugInput!.isNotEmpty)
-        '[INPUT]\n$debugInput',
-      if (debugOutput != null && debugOutput!.isNotEmpty)
-        '[OUTPUT]\n$debugOutput',
-    ].join('\n\n');
-
-    return Container(
-      margin: const EdgeInsets.only(top: 6, left: 20, bottom: 4),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
+              const SizedBox(height: 6),
               Text(
-                'DEBUG PROMPT / PAYLOAD',
+                hasQuestion ? clarification.question : '아래에서 바로 선택하세요',
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
-                  color: labelColor,
+                  color: hasQuestion ? titleColor : mutedColor,
                 ),
               ),
-              const Spacer(),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  Clipboard.setData(ClipboardData(text: fullPayload));
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(PhosphorIconsRegular.copy, size: 12, color: labelColor),
-                      const SizedBox(width: 4),
-                      Text(
-                        '복사',
-                        style: TextStyle(fontSize: 10, color: labelColor),
+            ] else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Text(
+                      hasQuestion ? clarification.question : '아래에서 바로 선택하세요',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: hasQuestion ? titleColor : mutedColor,
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      tooltip: '닫기',
+                      icon: Icon(Icons.close, size: 17, color: mutedColor),
+                      onPressed: onDismiss,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 200),
-            child: SingleChildScrollView(
-              child: SelectableText(
-                fullPayload,
-                style: TextStyle(
-                  fontSize: 11,
-                  height: 1.4,
-                  fontFamily: 'monospace',
-                  color: codeColor,
-                ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final chip in clarification.suggestions)
+                    Material(
+                      color: chipBg,
+                      borderRadius: BorderRadius.circular(20),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => onSelect(chip),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: hairline),
+                          ),
+                          child: Text(
+                            chip.label,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: titleColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -47,12 +47,14 @@ const String _hsroSystemInstructions = '''
 - "확인해 볼게요", "찾아볼게요" 같은 예고 문장을 말하지 말고 즉시 도구를 호출한 뒤 결과만 답해.
 - 질문하지 않은 항목(날씨, 공지 등)은 절대 덧붙이지 마.
 - 도구 사용 규칙:
+  * 셔틀·시내버스·지하철·날씨·공지 질문은 기억이나 추측으로 답하지 말고 반드시 해당 도구를 호출해 최신 결과를 확인한 뒤 답해.
   * 질문에 캠퍼스·출발지·역명이 없으면 해당 인자는 비워 둬(앱 기본값 자동 적용). 질문에 명시된 캠퍼스·역·출발지·도착지가 있으면 반드시 그 값을 그대로 넘겨.
   * 셔틀 질문은 get_shuttle 도구를 사용해. "A에서 B 가는 셔틀"이면 출발지와 도착지를 구분해서 넘겨.
-  * 시내버스 질문은 get_city_bus 도구를 사용해.
+  * 시내버스 질문은 get_city_bus 도구를 사용해. 캠퍼스로 오는(중간 정류장 출발) 시내버스나 실시간 위치를 물으면 origin과 destination을 구분해서 넘겨.
   * 지하철/1호선은 get_subway, 날씨는 get_weather, 공지는 get_notices 도구를 사용해.
-  * "오후 4시 이후" 같은 시간 조건은 24시간제 HH:mm 형식으로 afterTime·beforeTime 인자에 넘겨.
-- 도구 오류가 나면 "조회에 실패했어요"라고 솔직히 답하고, 도구 결과에 없는 시각·노선은 절대 지어내지 마.
+  * 시간 조건은 24시간제 HH:mm 형식으로 afterTime·beforeTime·arriveBy 인자에 넘겨.
+- 도구 결과에 selected가 있으면 반드시 그 departureTime·arrivalTime(또는 실시간 위치 currentStation·status)을 정확히 그대로 답하고, 결과에 없는 시각·노선은 절대 지어내지 마.
+- 도구 오류가 나면 "조회에 실패했어요"라고 솔직히 답해.
 ''';
 
 /// 컨텍스트 윈도우 초과 오류인지 판별한다.
@@ -78,6 +80,7 @@ class BuiltInHsroAiClient extends HsroAiClient {
       AiInfoCardCallback? onCard,
       AiSuggestionsCallback? onSuggestions,
       AiClarificationCallback? onClarification,
+      String? Function()? currentUserMessageProvider,
     })?
     toolsBuilder,
   }) : _toolsBuilder = toolsBuilder ?? _defaultToolsBuilder;
@@ -87,11 +90,13 @@ class BuiltInHsroAiClient extends HsroAiClient {
     AiInfoCardCallback? onCard,
     AiSuggestionsCallback? onSuggestions,
     AiClarificationCallback? onClarification,
+    String? Function()? currentUserMessageProvider,
   }) => buildHsroAiTools(
     onStep: onStep,
     onCard: onCard,
     onSuggestions: onSuggestions,
     onClarification: onClarification,
+    currentUserMessageProvider: currentUserMessageProvider,
   );
 
   final List<LocalAiTool> Function({
@@ -99,6 +104,7 @@ class BuiltInHsroAiClient extends HsroAiClient {
     AiInfoCardCallback? onCard,
     AiSuggestionsCallback? onSuggestions,
     AiClarificationCallback? onClarification,
+    String? Function()? currentUserMessageProvider,
   })
   _toolsBuilder;
 
@@ -109,6 +115,7 @@ class BuiltInHsroAiClient extends HsroAiClient {
   AiInfoCardCallback? _onCard;
   AiSuggestionsCallback? _onSuggestions;
   AiClarificationCallback? _onClarification;
+  String? _currentUserMessage;
 
   void _emitStep(AiThoughtStep step) => _onStep?.call(step);
   void _emitCard(AiInfoCard card) => _onCard?.call(card);
@@ -121,8 +128,10 @@ class BuiltInHsroAiClient extends HsroAiClient {
   String get systemInstructions => _hsroSystemInstructions.trim();
 
   @override
-  String formatTurnPrompt(String userMessage) =>
-      buildHsroTurnPrompt(userMessage);
+  String formatTurnPrompt(String userMessage) {
+    _currentUserMessage = userMessage;
+    return buildHsroTurnPrompt(userMessage);
+  }
 
   @override
   Future<bool> isAvailable() async {
@@ -166,7 +175,7 @@ class BuiltInHsroAiClient extends HsroAiClient {
         ? _hsroSystemInstructions
         : '$_hsroSystemInstructions\n[최근 대화 요약]\n${carriedSummary.trim()}';
     final session = await _model!.openSession(
-      temperature: 0.2,
+      temperature: 0.0,
       maxOutputTokens: 400,
       systemInstruction: instructions,
       tools: _toolsBuilder(
@@ -174,6 +183,7 @@ class BuiltInHsroAiClient extends HsroAiClient {
         onCard: _emitCard,
         onSuggestions: _emitSuggestions,
         onClarification: _emitClarification,
+        currentUserMessageProvider: () => _currentUserMessage,
       ),
     );
     _session = session;
