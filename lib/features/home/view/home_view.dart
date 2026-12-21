@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:hsro/core/services/preferences_service.dart';
 import 'package:hsro/core/utils/platform_utils.dart';
+import 'package:hsro/features/ai/viewmodel/ai_chat_viewmodel.dart';
+import 'package:hsro/features/ai/widgets/home_ai_button.dart';
 import 'package:hsro/features/city_bus/view/grouped_bus_view.dart';
 import 'package:hsro/features/home/mixins/home_startup_flow_mixin.dart';
 import 'package:hsro/features/home/viewmodel/upcoming_departure_viewmodel.dart';
@@ -37,6 +39,7 @@ class _HomeViewState extends State<HomeView>
   late final WeatherViewModel _weatherViewModel = Get.put(
     WeatherViewModel(settings: _settingsViewModel),
   );
+  final AiChatViewModel _aiViewModel = Get.put(AiChatViewModel());
   final PreferencesService _preferencesService = PreferencesService();
   late final Worker _departureWidgetSettingWorker;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -184,6 +187,7 @@ class _HomeViewState extends State<HomeView>
           onRequestHomeExperienceTour: startHomeExperienceTourFromGuide,
         ),
         backgroundColor: backgroundColor,
+        floatingActionButton: HomeAiButton(viewModel: _aiViewModel),
         appBar: AppTopBar(
           backgroundColor: backgroundColor,
           elevation: 0,
@@ -242,49 +246,51 @@ class _HomeViewState extends State<HomeView>
               ),
               const SizedBox(height: 12),
               // 플랫폼별 안내 문구와 상세 보기 버튼
-              Padding(
-                padding: const EdgeInsets.only(
-                  bottom: 20,
-                  left: 20,
-                  right: 20,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        PlatformUtils.shortDisclaimer,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Colors.grey.shade600,
-                          height: 1.4,
+              Obx(
+                () => Padding(
+                  padding: EdgeInsets.only(
+                    bottom: _aiViewModel.isAvailable.value ? 84 : 20,
+                    left: 20,
+                    right: 20,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          PlatformUtils.shortDisclaimer,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey.shade600,
+                            height: 1.4,
+                          ),
                         ),
                       ),
-                    ),
-                    TextButton(
-                      onPressed: () {
-                        HapticFeedback.lightImpact();
-                        PlatformUtils.showPlatformDisclaimerDialog(context);
-                      },
-                      style: TextButton.styleFrom(
-                        minimumSize: Size.zero,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
+                      TextButton(
+                        onPressed: () {
+                          HapticFeedback.lightImpact();
+                          PlatformUtils.showPlatformDisclaimerDialog(context);
+                        },
+                        style: TextButton.styleFrom(
+                          minimumSize: Size.zero,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(
-                        '자세히 보기',
-                        style: TextStyle(
-                          fontSize: 11,
-                          // 기본 글자색 + 밑줄로 눌러볼 수 있음을 표시
-                          color: Theme.of(context).colorScheme.onSurface,
-                          decoration: TextDecoration.underline,
+                        child: Text(
+                          '자세히 보기',
+                          style: TextStyle(
+                            fontSize: 11,
+                            // 기본 글자색 + 밑줄로 눌러볼 수 있음을 표시
+                            color: Theme.of(context).colorScheme.onSurface,
+                            decoration: TextDecoration.underline,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ],

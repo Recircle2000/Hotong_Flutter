@@ -350,6 +350,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "5.0.0"
+  flutter_local_ai:
+    dependency: "direct main"
+    description:
+      name: flutter_local_ai
+      sha256: "3a73362aaa365152404dd85899d6f5ae0238f7ab58b27c60754a18cca3910091"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.6.1"
   flutter_localizations:
     dependency: "direct main"
     description: flutter
