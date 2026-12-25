@@ -27,6 +27,16 @@ class EnvConfig {
           .toSet() ??
       const <String>{};
 
+  /// 디버그 빌드에서 Firebase App Check 디버그 토큰을 고정할 때 사용한다.
+  /// 미설정 시 SDK가 기기별 디버그 토큰을 자동 생성해 콘솔에 출력한다.
+  static String? get appCheckDebugToken {
+    const fromDefine = String.fromEnvironment('APP_CHECK_DEBUG_TOKEN');
+    if (fromDefine.trim().isNotEmpty) return fromDefine.trim();
+    if (!dotenv.isInitialized) return null;
+    final fromEnv = dotenv.env['APP_CHECK_DEBUG_TOKEN']?.trim();
+    return (fromEnv == null || fromEnv.isEmpty) ? null : fromEnv;
+  }
+
   static bool get hasSupabaseAuthConfiguration =>
       supabaseProjectUrl.startsWith('https://') &&
       supabasePublishableKey.isNotEmpty;

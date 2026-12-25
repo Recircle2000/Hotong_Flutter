@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:hsro/core/repository/app_config_repository.dart';
+import 'package:hsro/core/services/app_check_service.dart';
 import 'package:hsro/core/utils/env_config.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
@@ -462,14 +463,6 @@ class ServerHsroAiClient extends HsroAiClient {
 
     final installId = await _resolveInstallId();
     final campus = (_campusProvider ?? () => resolveAiCampus(null))();
-    final appCheckToken = await _appCheckTokenProvider?.call();
-
-    final headers = <String, String>{
-      'Content-Type': 'application/json',
-      'X-Install-Id': installId,
-      if (appCheckToken != null && appCheckToken.trim().isNotEmpty)
-        'X-Firebase-AppCheck': appCheckToken.trim(),
-    };
 
     final trimmedHistory = _history.length > 6
         ? _history.sublist(_history.length - 6)
@@ -495,32 +488,76 @@ class ServerHsroAiClient extends HsroAiClient {
       'install_id': installId,
       'include_debug': kDebugMode,
     };
+    final encodedBody = jsonEncode(body);
 
-    final request = http.Request(
-      'POST',
-      Uri.parse('$_resolvedBaseUrl/api/ai/chat/stream'),
-    )
-      ..headers.addAll({
-        ...headers,
-        'Accept': 'text/event-stream',
-      })
-      ..body = jsonEncode(body);
-
-    http.StreamedResponse streamedResp;
-    try {
-      streamedResp = await _httpClient
-          .send(request)
-          .timeout(const Duration(seconds: 25));
-    } catch (error) {
-      throw const ServerAiException(
-        statusCode: 0,
-        code: 'network_error',
-        message: '서버에 연결하지 못했어요. 네트워크 상태를 확인해 주세요.',
-        shouldFallbackOnDevice: true,
-      );
+    Future<String?> resolveAppCheckToken({required bool forceRefresh}) async {
+      if (_appCheckTokenProvider != null) {
+        return _appCheckTokenProvider();
+      }
+      return AppCheckService.getToken(forceRefresh: forceRefresh);
     }
 
+    Future<http.StreamedResponse> sendStreamRequest({
+      required bool forceRefreshToken,
+    }) async {
+      final appCheckToken = await resolveAppCheckToken(
+        forceRefresh: forceRefreshToken,
+      );
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        'X-Install-Id': installId,
+        'Accept': 'text/event-stream',
+        if (appCheckToken != null && appCheckToken.trim().isNotEmpty)
+          'X-Firebase-AppCheck': appCheckToken.trim(),
+      };
+      final request = http.Request(
+        'POST',
+        Uri.parse('$_resolvedBaseUrl/api/ai/chat/stream'),
+      )
+        ..headers.addAll(headers)
+        ..body = encodedBody;
+      try {
+        return await _httpClient
+            .send(request)
+            .timeout(const Duration(seconds: 25));
+      } catch (error) {
+        throw const ServerAiException(
+          statusCode: 0,
+          code: 'network_error',
+          message: '서버에 연결하지 못했어요. 네트워크 상태를 확인해 주세요.',
+          shouldFallbackOnDevice: true,
+        );
+      }
+    }
+
+    var streamedResp = await sendStreamRequest(forceRefreshToken: false);
+
     if (_cancelled) return;
+
+    if (streamedResp.statusCode == 401 && _appCheckTokenProvider == null) {
+      final errBytes = await streamedResp.stream.toBytes();
+      final decoded = _tryDecodeMap(errBytes);
+      final detail = decoded?['detail'];
+      final code = detail is Map ? detail['code']?.toString() : null;
+      if (code == 'app_check_required') {
+        // 캐시된 App Check 토큰이 방금 만료된 경우 강제 갱신 후 1회 재시도한다.
+        streamedResp = await sendStreamRequest(forceRefreshToken: true);
+        if (_cancelled) return;
+      } else {
+        final message =
+            (detail is Map ? detail['message']?.toString() : null) ??
+            (detail is String ? detail : 'AI 응답을 가져오지 못했어요.');
+        final fallbackHint = detail is Map
+            ? detail['fallback_hint']?.toString()
+            : null;
+        throw ServerAiException(
+          statusCode: 401,
+          code: code ?? 'http_401',
+          message: message,
+          shouldFallbackOnDevice: fallbackHint == 'on_device',
+        );
+      }
+    }
 
     if (streamedResp.statusCode != 200) {
       final errBytes = await streamedResp.stream.toBytes();

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hsro/core/repository/app_config_repository.dart';
+import 'package:hsro/core/services/app_check_service.dart';
 import 'package:hsro/features/ai/widgets/ai_quota_counter.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
@@ -3125,5 +3126,41 @@ void main() {
     expect(find.text('정류장 6'), findsOneWidget);
     expect(find.text('정류장 7'), findsOneWidget);
     expect(find.text('접기'), findsOneWidget);
+  });
+
+  test('AppCheckService는 Firebase 미초기화 시 안전하게 null을 반환하고 ServerHsroAiClient는 토큰 헤더를 첨부한다', () async {
+    expect(await AppCheckService.getToken(), isNull);
+
+    final capturedHeaders = <Map<String, String>>[];
+    final mockHttp = http_testing.MockClient.streaming((request, bodyStream) async {
+      capturedHeaders.add(Map<String, String>.from(request.headers));
+      const sse =
+          'event: delta\ndata: {"text":"안녕하세요"}\n\n'
+          'event: done\ndata: {"text":"안녕하세요","corrected":false}\n\n';
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(sse)),
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    });
+
+    final clientWithToken = ServerHsroAiClient(
+      httpClient: mockHttp,
+      baseUrl: 'https://example.test',
+      installIdProvider: () async => 'install-1',
+      appCheckTokenProvider: () async => '  test-app-check-jwt  ',
+    );
+    final chunks = await clientWithToken.generateStream('안녕').toList();
+    expect(chunks.join(), '안녕하세요');
+    expect(capturedHeaders.single['X-Firebase-AppCheck'], 'test-app-check-jwt');
+
+    capturedHeaders.clear();
+    final clientWithoutToken = ServerHsroAiClient(
+      httpClient: mockHttp,
+      baseUrl: 'https://example.test',
+      installIdProvider: () async => 'install-1',
+    );
+    await clientWithoutToken.generateStream('안녕').toList();
+    expect(capturedHeaders.single.containsKey('X-Firebase-AppCheck'), isFalse);
   });
 }

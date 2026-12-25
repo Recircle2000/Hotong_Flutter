@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 import 'package:hsro/core/utils/status_bar_space.dart';
 import 'package:hsro/app/app.dart';
 import 'package:hsro/core/network/authenticated_api_client.dart';
+import 'package:hsro/core/services/app_check_service.dart';
 import 'package:hsro/core/services/auth_service.dart';
 import 'package:hsro/core/services/location_service.dart';
 import 'package:hsro/core/services/secure_auth_storage.dart';
@@ -100,12 +101,14 @@ void main() async {
   unawaited(BusStaticDataLoader.updateIfNeeded());
 }
 
-/// 택시팟 푸시 알림. Firebase를 쓸 수 없으면 알림 없이 앱을 그대로 띄운다.
+/// 택시팟 푸시 알림 및 Firebase App Check 초기화.
+/// Firebase를 쓸 수 없으면 알림·App Check 없이 앱을 그대로 띄운다.
 Future<void> _initTaxiPush(AuthService authService) async {
   try {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
+    await AppCheckService.initialize();
     final service = TaxiPushService(
       messaging: FirebaseTaxiPushMessaging(),
       repository: TaxiRepository(
