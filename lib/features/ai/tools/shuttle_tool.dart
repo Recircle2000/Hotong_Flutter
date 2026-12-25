@@ -164,6 +164,7 @@ queryShuttleJourney({
           effectiveIntent == ShuttleQueryIntent.last)
       ? 1
       : 4;
+  final lastDepDt = parsed.isEmpty ? null : parsed.last.dep;
   final cardItems = filtered.take(cardLimit).map((e) {
     return AiShuttleJourneyItem(
       departureTime: formatAiHm(e.dep),
@@ -174,6 +175,7 @@ queryShuttleJourney({
       minutesLeft: isToday && e.dep.isAfter(now)
           ? (e.dep.difference(now).inSeconds / 60).ceil().clamp(1, 9999)
           : null,
+      isLastBus: lastDepDt != null && e.dep == lastDepDt,
     );
   }).toList();
 
@@ -231,6 +233,32 @@ queryShuttleJourney({
       'journeys': llmJourneys,
     },
   );
+}
+
+/// 캠퍼스가 아닌 [originInput]에서 셔틀로 갈 수 있는 캠퍼스 이름. 캠퍼스 출발이거나 알 수 없으면 null.
+Future<String?> _campusReachableFrom(
+  String? originInput, {
+  required ShuttleRepository shuttleRepo,
+  required Future<List<ShuttleStation>> Function() getStations,
+  required String dateStr,
+}) async {
+  if (originInput == null || originInput.isEmpty) return null;
+  try {
+    final origin = matchShuttleStation(
+      buildLogicalShuttleStations(await getStations()),
+      originInput,
+    );
+    if (origin == null || origin.name.contains('캠퍼스')) return null;
+    final reachable = (await shuttleRepo.fetchJourneyDestinations(
+      originStationId: origin.id,
+      date: dateStr,
+    )).map((d) => logicalShuttleStationName(d.stationName)).toSet();
+    final preferred = resolveAiCampus(null);
+    final other = preferred == '천안' ? '아산' : '천안';
+    return ['$preferred캠퍼스', '$other캠퍼스'].where(reachable.contains).firstOrNull;
+  } catch (_) {
+    return null;
+  }
 }
 
 LocalAiTool buildShuttleTool({
@@ -294,7 +322,7 @@ LocalAiTool buildShuttleTool({
         optional: true,
       ),
     ],
-    onCall: (arguments) {
+    onCall: (arguments) async {
       final now = nowFn();
       final rawUserMsg = currentUserMessageProvider?.call() ?? '';
       final constraints = parseShuttleConstraints(rawUserMsg, now);
@@ -302,7 +330,7 @@ LocalAiTool buildShuttleTool({
       final originInput = argString(arguments, 'origin');
       final rawDestInput = argString(arguments, 'destination');
       final showAll = isShowAllKeyword(rawDestInput);
-      final destInput = showAll ? null : rawDestInput;
+      var destInput = showAll ? null : rawDestInput;
       final campus = resolveAiCampus(originInput);
 
       final rawDateArg = argString(arguments, 'date');
@@ -363,7 +391,18 @@ LocalAiTool buildShuttleTool({
           '$arriveByStr 이전 도착',
       ].join(' · ');
 
-      if (destInput != null && destInput.isNotEmpty) {
+      // 역·정류장에서 출발하는데 목적지가 없으면 그곳에서 갈 수 있는 캠퍼스(기본 캠퍼스 우선)로 본다.
+      if (destInput == null && !showAll && !isShowAllKeyword(rawUserMsg)) {
+        destInput = await _campusReachableFrom(
+          originInput,
+          shuttleRepo: shuttleRepo,
+          getStations: getStations,
+          dateStr: dateStr,
+        );
+      }
+      final destination = destInput;
+
+      if (destination != null && destination.isNotEmpty) {
         final originDisplay =
             (originInput == null || originInput.isEmpty)
                 ? '$campus캠퍼스'
@@ -373,7 +412,7 @@ LocalAiTool buildShuttleTool({
           arguments: arguments,
           runningLabel: '셔틀 구간 검색 중',
           runningDetail:
-              '$originDisplay → $destInput${timeHint.isEmpty ? '' : ' ($timeHint)'}',
+              '$originDisplay → $destination${timeHint.isEmpty ? '' : ' ($timeHint)'}',
           doneLabel: '셔틀 구간 검색 확인',
           action: () async {
             final stations = await getStations();
@@ -381,7 +420,7 @@ LocalAiTool buildShuttleTool({
               shuttleRepo: shuttleRepo,
               rawStations: stations,
               originInput: originDisplay,
-              destInput: destInput,
+              destInput: destination,
               dateStr: dateStr,
               now: now,
               afterStr: afterStr,
@@ -409,7 +448,7 @@ LocalAiTool buildShuttleTool({
               );
               if (res.card == null) {
                 final question =
-                    '$resolvedOrigin에서 $destInput 방면 직통 셔틀이 없어요. 아래 목적지 중 어디로 가세요?';
+                    '$resolvedOrigin에서 $destination 방면 직통 셔틀이 없어요. 아래 목적지 중 어디로 가세요?';
                 onClarification?.call(
                   AiClarification(question: question, suggestions: chips),
                 );

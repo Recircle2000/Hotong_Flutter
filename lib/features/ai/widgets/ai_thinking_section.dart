@@ -17,6 +17,9 @@ class AiThinkingSection extends StatefulWidget {
     this.duration,
   });
 
+  /// 생각 과정이 접히는 시간. 답변은 이 시간이 지난 뒤 나타나야 위로 끌려 올라가지 않는다.
+  static const collapseDuration = Duration(milliseconds: 160);
+
   final bool isThinking;
   final List<AiThoughtStep> steps;
   final DateTime? startedAt;
@@ -26,8 +29,20 @@ class AiThinkingSection extends StatefulWidget {
   State<AiThinkingSection> createState() => _AiThinkingSectionState();
 }
 
-class _AiThinkingSectionState extends State<AiThinkingSection> {
+class _AiThinkingSectionState extends State<AiThinkingSection>
+    with SingleTickerProviderStateMixin {
   bool? _userExpanded;
+  late final AnimationController _expansion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 200),
+    reverseDuration: AiThinkingSection.collapseDuration,
+    value: _isExpanded ? 1 : 0,
+  );
+  late final CurvedAnimation _expansionCurve = CurvedAnimation(
+    parent: _expansion,
+    curve: Curves.easeOut,
+    reverseCurve: Curves.easeInOut,
+  );
   Timer? _elapsedTimer;
 
   bool get _isExpanded => _userExpanded ?? widget.isThinking;
@@ -43,8 +58,17 @@ class _AiThinkingSectionState extends State<AiThinkingSection> {
     super.didUpdateWidget(oldWidget);
     _syncTimer();
     // 생각이 끝나고 답변이 시작되면 사용자가 직접 열지 않은 경우 자동으로 접는다.
-    if (oldWidget.isThinking && !widget.isThinking && _userExpanded == null) {
-      setState(() {});
+    _syncExpansion();
+  }
+
+  /// 내용을 바로 없애지 않고 흐려지면서 접히도록 한다.
+  void _syncExpansion() {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _expansion.value = _isExpanded ? 1 : 0;
+    } else if (_isExpanded) {
+      _expansion.forward();
+    } else {
+      _expansion.reverse();
     }
   }
 
@@ -65,6 +89,8 @@ class _AiThinkingSectionState extends State<AiThinkingSection> {
   @override
   void dispose() {
     _elapsedTimer?.cancel();
+    _expansionCurve.dispose();
+    _expansion.dispose();
     super.dispose();
   }
 
@@ -88,7 +114,12 @@ class _AiThinkingSectionState extends State<AiThinkingSection> {
 
     final toolCount = widget.steps.where((s) => s.isTool).length;
     final dur = _formatSeconds(widget.duration);
-    final base = toolCount > 0 ? '앱 정보 $toolCount건 확인' : '생각 과정';
+    final askedCount = widget.steps.where((s) => s.isClarification).length;
+    final parts = [
+      if (toolCount > 0) '앱 정보 $toolCount건 확인',
+      if (askedCount > 0) '추가 질문 $askedCount회',
+    ];
+    final base = parts.isEmpty ? '생각 과정' : parts.join(' · ');
     return dur.isEmpty ? base : '$base · $dur';
   }
 
@@ -114,6 +145,7 @@ class _AiThinkingSectionState extends State<AiThinkingSection> {
               setState(() {
                 _userExpanded = !expanded;
               });
+              _syncExpansion();
             },
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -124,14 +156,14 @@ class _AiThinkingSectionState extends State<AiThinkingSection> {
                     isThinking: widget.isThinking,
                     disableAnimations: disableAnim,
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   Flexible(
                     child: Text(
                       _headerTitle(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         fontWeight: FontWeight.w500,
                         color: secondaryColor,
                         fontFeatures: tabularFigures,
@@ -145,8 +177,8 @@ class _AiThinkingSectionState extends State<AiThinkingSection> {
                         ? Duration.zero
                         : const Duration(milliseconds: 180),
                     child: Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 16,
+                      PhosphorIconsRegular.caretDown,
+                      size: 18,
                       color: mutedColor,
                     ),
                   ),
@@ -155,33 +187,45 @@ class _AiThinkingSectionState extends State<AiThinkingSection> {
             ),
           ),
         ),
-        AnimatedSize(
-          duration: disableAnim
-              ? Duration.zero
-              : const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-          alignment: Alignment.topLeft,
-          child: expanded && widget.steps.isNotEmpty
-              ? Container(
-                  margin: const EdgeInsets.only(top: 4, bottom: 2, left: 6),
-                  padding: const EdgeInsets.only(left: 12, top: 2, bottom: 2),
-                  decoration: BoxDecoration(
-                    border: Border(left: BorderSide(color: hairline, width: 1.5)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (var i = 0; i < widget.steps.length; i++) ...[
-                        if (i > 0) const SizedBox(height: 6),
-                        _ThoughtStepRow(
-                          step: widget.steps[i],
-                          disableAnimations: disableAnim,
-                        ),
+        AnimatedBuilder(
+          animation: _expansion,
+          builder: (context, child) => _expansion.isDismissed
+              ? const SizedBox.shrink()
+              : SizeTransition(
+                  sizeFactor: _expansionCurve,
+                  alignment: Alignment.topLeft,
+                  child: FadeTransition(opacity: _expansionCurve, child: child),
+                ),
+          child: AnimatedSize(
+            duration: disableAnim
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            alignment: Alignment.topLeft,
+            child: widget.steps.isNotEmpty
+                ? Container(
+                    margin: const EdgeInsets.only(top: 4, bottom: 2, left: 8),
+                    padding: const EdgeInsets.only(left: 12, top: 2, bottom: 2),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(color: hairline, width: 1.5),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (var i = 0; i < widget.steps.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 8),
+                          _ThoughtStepRow(
+                            step: widget.steps[i],
+                            disableAnimations: disableAnim,
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                )
-              : const SizedBox.shrink(),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ),
       ],
     );
@@ -298,10 +342,10 @@ class _ThoughtStepRowState extends State<_ThoughtStepRow> {
 
     final Widget icon = switch (step.status) {
       AiThoughtStatus.running => SizedBox(
-        width: 12,
-        height: 12,
+        width: 14,
+        height: 14,
         child: widget.disableAnimations
-            ? Icon(PhosphorIconsRegular.circleDashed, size: 12, color: mutedColor)
+            ? Icon(PhosphorIconsRegular.circleDashed, size: 14, color: mutedColor)
             : CircularProgressIndicator(
                 strokeWidth: 1.6,
                 color: secondaryColor,
@@ -309,12 +353,12 @@ class _ThoughtStepRowState extends State<_ThoughtStepRow> {
       ),
       AiThoughtStatus.done => Icon(
         PhosphorIconsRegular.check,
-        size: 12,
+        size: 14,
         color: mutedColor,
       ),
       AiThoughtStatus.failed => Icon(
         PhosphorIconsRegular.warningCircle,
-        size: 12,
+        size: 14,
         color: isDark ? const Color(0xFFFF8A80) : const Color(0xFFB42318),
       ),
     };
@@ -345,7 +389,7 @@ class _ThoughtStepRowState extends State<_ThoughtStepRow> {
                           child: Text(
                             step.label,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 13,
                               height: 1.35,
                               color: step.status == AiThoughtStatus.running
                                   ? UpcomingDepartureColors.title(context)
@@ -353,6 +397,19 @@ class _ThoughtStepRowState extends State<_ThoughtStepRow> {
                             ),
                           ),
                         ),
+                        if (kDebugMode && step.tokenUsage != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            step.tokenUsage!.formatCompact(),
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 1.35,
+                              color: mutedColor,
+                              fontFamily: 'monospace',
+                              fontFeatures: tabularFigures,
+                            ),
+                          ),
+                        ],
                         if (elapsedText != null) ...[
                           const SizedBox(width: 8),
                           Text(
@@ -366,12 +423,12 @@ class _ThoughtStepRowState extends State<_ThoughtStepRow> {
                           ),
                         ],
                         if (hasDebug) ...[
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           Icon(
                             _showDebug
                                 ? PhosphorIconsRegular.codeSimple
                                 : PhosphorIconsRegular.code,
-                            size: 13,
+                            size: 14,
                             color: _showDebug
                                 ? UpcomingDepartureColors.title(context)
                                 : mutedColor,
@@ -382,8 +439,6 @@ class _ThoughtStepRowState extends State<_ThoughtStepRow> {
                     if (step.detail != null && step.detail!.isNotEmpty)
                       Text(
                         step.detail!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11,
                           height: 1.35,
@@ -401,6 +456,7 @@ class _ThoughtStepRowState extends State<_ThoughtStepRow> {
           _DebugPromptBox(
             debugInput: step.debugInput,
             debugOutput: step.debugOutput,
+            tokenUsage: step.tokenUsage,
           ),
       ],
     );
@@ -408,32 +464,47 @@ class _ThoughtStepRowState extends State<_ThoughtStepRow> {
 }
 
 class _DebugPromptBox extends StatelessWidget {
-  const _DebugPromptBox({this.debugInput, this.debugOutput});
+  const _DebugPromptBox({
+    this.debugInput,
+    this.debugOutput,
+    this.tokenUsage,
+  });
 
   final String? debugInput;
   final String? debugOutput;
+  final AiTokenUsage? tokenUsage;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xFF1A1C21) : const Color(0xFFF3F4F6);
+    final badgeBg = isDark ? const Color(0xFF252830) : const Color(0xFFE5E7EB);
     final border = UpcomingDepartureColors.hairline(context);
     final labelColor = UpcomingDepartureColors.muted(context);
     final codeColor = UpcomingDepartureColors.title(context);
 
+    final isModelStep = tokenUsage != null;
+    final inputLabel = isModelStep ? '[FULL INPUT PROMPT]' : '[INPUT]';
+    final outputLabel = isModelStep ? '[FULL OUTPUT]' : '[OUTPUT]';
+    final inputText = (debugInput != null && debugInput!.isNotEmpty)
+        ? debugInput!
+        : '(없음)';
+    final outputText = (debugOutput != null && debugOutput!.isNotEmpty)
+        ? debugOutput!
+        : '(없음)';
+
     final fullPayload = [
-      if (debugInput != null && debugInput!.isNotEmpty)
-        '[INPUT]\n$debugInput',
-      if (debugOutput != null && debugOutput!.isNotEmpty)
-        '[OUTPUT]\n$debugOutput',
+      if (tokenUsage != null) '[TOKENS]\n${tokenUsage!.formatSummary()}',
+      '$inputLabel\n$inputText',
+      '$outputLabel\n$outputText',
     ].join('\n\n');
 
     return Container(
-      margin: const EdgeInsets.only(top: 6, left: 20, bottom: 4),
-      padding: const EdgeInsets.all(10),
+      margin: const EdgeInsets.only(top: 8, left: 20, bottom: 4),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: border),
       ),
       child: Column(
@@ -442,9 +513,9 @@ class _DebugPromptBox extends StatelessWidget {
           Row(
             children: [
               Text(
-                'DEBUG PROMPT / PAYLOAD',
+                'DEBUG PROMPT / OUTPUT',
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: 11,
                   fontWeight: FontWeight.w600,
                   color: labelColor,
                 ),
@@ -461,11 +532,11 @@ class _DebugPromptBox extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(PhosphorIconsRegular.copy, size: 12, color: labelColor),
+                      Icon(PhosphorIconsRegular.copy, size: 14, color: labelColor),
                       const SizedBox(width: 4),
                       Text(
                         '복사',
-                        style: TextStyle(fontSize: 10, color: labelColor),
+                        style: TextStyle(fontSize: 11, color: labelColor),
                       ),
                     ],
                   ),
@@ -473,9 +544,31 @@ class _DebugPromptBox extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          if (tokenUsage != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: badgeBg,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                tokenUsage!.isExact
+                    ? tokenUsage!.formatSummary()
+                    : '${tokenUsage!.formatSummary()} (추정)',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: codeColor,
+                  fontFeatures: tabularFigures,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 200),
+            constraints: const BoxConstraints(maxHeight: 280),
             child: SingleChildScrollView(
               child: SelectableText(
                 fullPayload,

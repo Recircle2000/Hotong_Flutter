@@ -5,8 +5,10 @@ import 'package:get/get.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/services/ai_service.dart';
+import 'package:hsro/features/ai/services/server_ai_client.dart';
 import 'package:hsro/features/ai/tools/ai_tools.dart';
 import 'package:hsro/features/ai/tools/answer_grounding_verifier.dart';
+import 'package:hsro/features/ai/tools/ai_tool_common.dart';
 import 'package:hsro/features/ai/tools/city_bus_live_service.dart';
 import 'package:hsro/features/notice/repository/notice_repository.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
@@ -14,6 +16,7 @@ import 'package:hsro/features/shuttle/repository/shuttle_repository.dart';
 import 'package:hsro/features/subway/repository/subway_repository.dart';
 import 'package:hsro/features/weather/repository/weather_repository.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AiChatViewModel extends GetxController {
   AiChatViewModel({
@@ -27,7 +30,7 @@ class AiChatViewModel extends GetxController {
     CityBusStopsLoader? cityBusStopsLoader,
     DateTime Function()? nowProvider,
     AiPositionProvider? positionProvider,
-  }) : _client = client ?? BuiltInHsroAiClient(),
+  }) : _client = client ?? HybridHsroAiClient(),
        _shuttleRepository = shuttleRepository ?? ShuttleRepository(),
        _subwayRepository = subwayRepository,
        _weatherRepository = weatherRepository,
@@ -69,9 +72,70 @@ class AiChatViewModel extends GetxController {
   /// 디버그 빌드 전용 가상 위치 오버라이드 라벨 (미설정 또는 릴리즈 시 null).
   final debugLocationLabel = RxnString(AiDebugLocationOverride.current?.label);
 
-  /// 첫 화면 추천 질문(현재 위치에 맞게 동적으로 구성).
+  /// 서버 AI 기기당 일일 남은 호출 한도 (온디바이스 전용이면 null).
+  final dailyQuota = Rxn<AiDailyQuota>();
+
+  /// 첫 화면 추천 질문에 쓸 현재 위치. 누르면 그대로 AI에 보내므로 서버 AI일 때는 쓰지 않는다.
+  AiNearbyPlace? get quickPromptPlace {
+    final place = nearbyPlace.value;
+    return isAvailable.value && !_client.isServerBacked ? place : null;
+  }
+
+  /// 첫 화면 추천 질문(기기 내 AI일 때만 현재 위치에 맞게 구성).
   List<String> get quickPrompts =>
-      buildLocationAwareQuickPrompts(nearbyPlace.value);
+      buildLocationAwareQuickPrompts(quickPromptPlace);
+
+  /// 서버 일일 호출 한도가 모두 소진(0회)되었는지 여부.
+  bool get isQuotaExhausted => dailyQuota.value?.isExhausted == true;
+
+  /// 서버 한도 소진 시 기기 내 온디바이스 AI 폴백이 가능한지 여부.
+  bool get supportsOnDeviceFallback => _client.supportsOnDeviceFallback;
+
+  /// 서버 일일 한도 소진으로 온디바이스 폴백 모드가 활성화된 상태인지 여부.
+  bool get isOnDeviceFallbackActive =>
+      _client.isServerBacked && isQuotaExhausted && supportsOnDeviceFallback;
+
+  /// 이번 질문을 서버 AI가 처리하는지 여부 (한도 소진으로 온디바이스가 답하면 false).
+  bool get _serverCanAnswer =>
+      _client.isServerBacked && !isOnDeviceFallbackActive;
+
+  /// 요금·환승·분실물·학사일정 안내까지 답할 수 있는지 여부. 이 안내는 서버 AI에만 있다.
+  /// 가용성을 확인하는 동안에는 문구가 바뀌며 깜빡이지 않도록 서버 기준으로 본다.
+  bool get canAnswerCampusGuides {
+    final checking = isCheckingAvailability.value;
+    final exhausted = isQuotaExhausted;
+    return checking ||
+        (_client.isServerBacked && !(exhausted && supportsOnDeviceFallback));
+  }
+
+  /// 상단 앱바 부제목 (서버 연동 vs 온디바이스 전환).
+  String get engineSubtitle {
+    if (isOnDeviceFallbackActive) return '온디바이스';
+    if (isQuotaExhausted) return '${_client.engineSubtitle} · 한도 초과';
+    return _client.engineSubtitle;
+  }
+
+  /// 사용자가 상단바에서 답변할 AI를 고를 수 있는지 여부.
+  bool get supportsEngineChoice => _client.supportsEngineChoice;
+
+  /// 지금 질문을 처리하는 AI.
+  AiEngine get activeEngine =>
+      _serverCanAnswer ? AiEngine.cloud : AiEngine.onDevice;
+
+  /// 클라우드를 고를 수 없는 이유 (고를 수 있으면 null).
+  String? get cloudBlockedReason {
+    if (!_client.isCloudAvailable) return '지금은 연결할 수 없어요';
+    if (isQuotaExhausted) return '오늘 한도를 모두 썼어요 · 자정 초기화';
+    return null;
+  }
+
+  /// 온디바이스를 고를 수 없는 이유 (고를 수 있으면 null).
+  String? get onDeviceBlockedReason =>
+      _client.supportsOnDeviceFallback ? null : '이 기기에서는 지원하지 않아요';
+
+  static const _enginePreferenceKey = 'ai_preferred_engine';
+  static const _introSeenKey = 'ai_intro_seen';
+  bool _isFirstVisit = false;
 
   static const _locationCacheTtl = Duration(seconds: 45);
 
@@ -121,12 +185,96 @@ class AiChatViewModel extends GetxController {
   Future<void> checkAvailability() async {
     isCheckingAvailability.value = true;
     try {
+      await _restorePreferredEngine();
+      await _restoreFirstVisit();
       final available = await _client.isAvailable();
       isAvailable.value = available;
+      if (available && _client.isServerBacked) {
+        unawaited(refreshDailyQuota());
+      } else {
+        dailyQuota.value = null;
+      }
     } catch (_) {
       isAvailable.value = false;
+      dailyQuota.value = null;
     } finally {
       isCheckingAvailability.value = false;
+    }
+  }
+
+  Future<void> _restorePreferredEngine() async {
+    if (!_client.supportsEngineChoice) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_enginePreferenceKey);
+      if (saved == AiEngine.onDevice.name) {
+        _client.setPreferredEngine(AiEngine.onDevice);
+      }
+    } catch (_) {
+      // 저장된 선택을 읽지 못하면 기본값(클라우드 우선)을 쓴다.
+    }
+  }
+
+  Future<void> _restoreFirstVisit() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _isFirstVisit = !(prefs.getBool(_introSeenKey) ?? false);
+    } catch (_) {
+      // 읽지 못하면 매번 재생될 수 있으므로 이미 본 것으로 둔다.
+      _isFirstVisit = false;
+    }
+  }
+
+  /// 처음 들어온 창이면 true를 한 번만 돌려주고, 다음부터는 시작 연출이 나오지 않게 기록한다.
+  bool consumeFirstVisit() {
+    if (!_isFirstVisit) return false;
+    _isFirstVisit = false;
+    unawaited(_saveIntroSeen());
+    return true;
+  }
+
+  Future<void> _saveIntroSeen() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_introSeenKey, true);
+    } catch (_) {
+      // 저장에 실패해도 이번 실행에서는 다시 재생하지 않는다.
+    }
+  }
+
+  /// 답변할 AI를 바꾸고 다음 실행에도 유지한다. 보이는 대화는 그대로 둔다.
+  Future<void> selectEngine(AiEngine engine) async {
+    if (!supportsEngineChoice || isGenerating.value) return;
+    final blocked = engine == AiEngine.cloud
+        ? cloudBlockedReason
+        : onDeviceBlockedReason;
+    if (blocked != null) return;
+
+    _client.setPreferredEngine(engine);
+    // 한도는 클라우드에만 있다. 바로 비워 배지와 한도 초과 안내를 함께 숨긴다.
+    if (engine == AiEngine.onDevice) dailyQuota.value = null;
+    isInitialized.value = false;
+    unawaited(ensureInitialized());
+    if (engine == AiEngine.cloud) unawaited(refreshDailyQuota());
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_enginePreferenceKey, engine.name);
+    } catch (_) {
+      // 저장에 실패해도 이번 실행에서는 고른 AI를 그대로 쓴다.
+    }
+  }
+
+  /// 서버 AI 모드에서 현재 기기의 오늘 남은 호출 한도를 최신화한다.
+  Future<void> refreshDailyQuota() async {
+    if (!_client.isServerBacked) {
+      dailyQuota.value = null;
+      return;
+    }
+    final quota = await _client.fetchDailyQuota();
+    // 조회하는 사이 온디바이스로 바꿨다면 한도를 다시 띄우지 않는다.
+    if (quota != null && _client.isServerBacked) {
+      dailyQuota.value = quota;
     }
   }
 
@@ -212,9 +360,10 @@ class AiChatViewModel extends GetxController {
 
   void _handleInfoCard(AiInfoCard card) {
     if (_activeAssistantId == null) return;
-    // 답변 텍스트 생성이 완료된 뒤 카드를 띄우기 위해 턴 버퍼에만 모아 둔다.
+    // 같은 경로/캠퍼스/역 재조회만 교체하고, 목적지나 캠퍼스가 다른 같은 타입 카드는 모두 유지한다.
+    final key = aiCardIdentityKey(card);
     _pendingCards
-      ..removeWhere((existing) => existing.runtimeType == card.runtimeType)
+      ..removeWhere((existing) => aiCardIdentityKey(existing) == key)
       ..add(card);
   }
 
@@ -292,6 +441,8 @@ class AiChatViewModel extends GetxController {
   /// 입력창 위 역질문 창을 닫는다. 사전 역질문 대기 중이었다면 미완료 질문 말풍선도 정리한다.
   void dismissClarification() {
     final pendingUserId = _pendingClarificationUserMsgId;
+    final asked = _askedMessageFor(pendingUserId);
+    if (asked != null) messages.removeWhere((m) => m.id == asked.id);
     pendingClarification.value = null;
     _pendingClarificationUserMsgId = null;
     if (pendingUserId != null &&
@@ -302,17 +453,251 @@ class AiChatViewModel extends GetxController {
   }
 
   /// 입력창 위 역질문/선택지 버튼을 눌렀을 때 처리한다.
-  /// 사전 역질문 대기 중이었다면 직전 모호한 질문 말풍선을 완성된 질문으로 정리하고,
+  /// 사전 역질문 대기 중이었다면 사용자가 쓴 원래 질문 말풍선은 그대로 유지하고,
+  /// 내부 AI 전송 프롬프트에만 선택 조건이 결합된 prompt를 전달한다.
   /// 이미 AI 답변이 있는 상태의 후속 선택지라면 짧은 라벨 말풍선을 새로 추가한다.
+  ///
+  /// 현재 위치가 담긴 선택지는 AI로 보내지 않고 앱이 직접 조회해 답한다.
   Future<void> selectSuggestion(AiSuggestion suggestion) {
+    if (isGenerating.value) return Future.value();
+    if (suggestion.localLookup != null) return _answerOnDevice(suggestion);
+    final askedSteps = _takeAskedSteps(suggestion);
     final replaceUserId = _pendingClarificationUserMsgId;
     pendingClarification.value = null;
     _pendingClarificationUserMsgId = null;
+    final preservedOriginalText = replaceUserId == null
+        ? null
+        : _findMessage(replaceUserId)?.text;
     return sendMessage(
       suggestion.prompt,
-      displayText: replaceUserId != null ? suggestion.prompt : suggestion.label,
+      displayText: preservedOriginalText ?? suggestion.label,
       replaceUserMessageId: replaceUserId,
+      askedSteps: askedSteps,
     );
+  }
+
+  /// 되물은 질문과 선택지를 생각 과정에 남길 단계로 만든다.
+  AiThoughtStep _clarificationStep(
+    AiClarification clarification, {
+    AiSuggestion? selected,
+  }) {
+    final options = clarification.suggestions.map((s) => s.label).join(' · ');
+    return AiThoughtStep(
+      id: AiThoughtStep.clarificationId,
+      label: '되물은 질문: ${clarification.question}',
+      detail: [
+        if (clarification.locationBadge != null)
+          '현재 위치: ${clarification.locationBadge}',
+        '선택지: $options',
+        if (selected != null) '선택: ${selected.label}',
+      ].join('\n'),
+      status: AiThoughtStatus.done,
+      debugInput: clarification.suggestions
+          .map((s) => '[${s.label}]\n${s.prompt}')
+          .join('\n\n'),
+      debugOutput: selected == null
+          ? '(아직 고르지 않음)'
+          : '선택한 조건으로 보낸 질문:\n${selected.prompt}',
+    );
+  }
+
+  /// [userMessageId] 질문에 되물은 뒤 남겨 둔, 생각 과정만 있는 메시지.
+  AiChatMessage? _askedMessageFor(String? userMessageId) {
+    if (userMessageId == null) return null;
+    final next = messages.indexWhere((m) => m.id == userMessageId) + 1;
+    if (next == 0 || next >= messages.length) return null;
+    final message = messages[next];
+    return message.role == AiMessageRole.assistant &&
+            message.text.isEmpty &&
+            message.steps.any((s) => s.isClarification)
+        ? message
+        : null;
+  }
+
+  /// 선택지를 고르면 되물은 과정을 답변의 생각 과정 앞부분으로 옮긴다.
+  List<AiThoughtStep> _takeAskedSteps(AiSuggestion selected) {
+    final clarification = pendingClarification.value;
+    final asked = _askedMessageFor(_pendingClarificationUserMsgId);
+    if (clarification == null || asked == null) return const [];
+    messages.removeWhere((m) => m.id == asked.id);
+    return [
+      // 새 답변의 단계와 id가 겹치면 덮어써지므로 구분해 둔다.
+      for (final step in asked.steps)
+        (step.isClarification
+                ? _clarificationStep(clarification, selected: selected)
+                : step)
+            .copyWith(id: 'asked_${step.id}'),
+    ];
+  }
+
+  /// 답 대신 되물었을 때 역질문 창을 열고, 거기까지의 생각 과정은 메시지로 남긴다.
+  void _showClarification({
+    required String assistantId,
+    required String userMessageId,
+    required AiClarification clarification,
+    required Stopwatch stopwatch,
+    String rawModelText = '',
+  }) {
+    _finishThinking(assistantId, stopwatch);
+    final usage = _client.consumeLastTurnUsage();
+    final steps = _findMessage(assistantId)?.steps ?? const <AiThoughtStep>[];
+    final hasCompose = steps.any((s) => s.id == _composeStepId);
+    _updateAssistantMessage(
+      assistantId,
+      content: '',
+      steps: [
+        for (final step in steps)
+          step.id == (hasCompose ? _composeStepId : _analyzeStepId)
+              ? step.copyWith(
+                  debugOutput: step.debugOutput ?? rawModelText,
+                  tokenUsage: usage,
+                )
+              // 답변에 쓴 정보가 아니므로 '앱 정보 N건'에는 세지 않는다.
+              : step.copyWith(isTool: false),
+        _clarificationStep(clarification),
+      ],
+    );
+    pendingClarification.value = clarification;
+    _pendingClarificationUserMsgId = userMessageId;
+  }
+
+  /// 답변 뒤에 띄운 선택 버튼도 생각 과정에 남긴다.
+  void _recordFollowUpOptions(String assistantId, AiClarification options) {
+    final steps = _findMessage(assistantId)?.steps ?? const <AiThoughtStep>[];
+    final question = options.question.trim();
+    _updateAssistantMessage(
+      assistantId,
+      steps: [
+        ...steps,
+        AiThoughtStep(
+          id: 'follow_up_options',
+          label: '이어서 고를 수 있는 선택지 제안',
+          detail: [
+            if (question.isNotEmpty) question,
+            options.suggestions.map((s) => s.label).join(' · '),
+          ].join('\n'),
+          status: AiThoughtStatus.done,
+          debugOutput: options.suggestions
+              .map((s) => '[${s.label}]\n${s.prompt}')
+              .join('\n\n'),
+        ),
+      ],
+    );
+  }
+
+  /// 현재 위치가 담긴 선택지를 AI 없이 앱이 직접 조회해 답한다.
+  /// 이 대화는 [AiChatMessage.keepOnDevice]로 표시해 다음 질문의 기록에도 싣지 않는다.
+  Future<void> _answerOnDevice(
+    AiSuggestion suggestion, {
+    String? displayText,
+  }) async {
+    final lookup = suggestion.localLookup;
+    if (lookup == null || isGenerating.value) return;
+    pendingClarification.value = null;
+    _pendingClarificationUserMsgId = null;
+
+    final startedAt = DateTime.now();
+    final stopwatch = Stopwatch()..start();
+    messages.add(
+      AiChatMessage(
+        id: _nextId(),
+        role: AiMessageRole.user,
+        text: displayText ?? suggestion.label,
+        createdAt: startedAt,
+        keepOnDevice: true,
+      ),
+    );
+    final assistantId = _nextId();
+    messages.add(
+      AiChatMessage(
+        id: assistantId,
+        role: AiMessageRole.assistant,
+        text: '',
+        createdAt: startedAt,
+        keepOnDevice: true,
+        isThinking: true,
+        thinkingStartedAt: startedAt,
+        steps: [
+          AiThoughtStep(
+            id: 'local_lookup',
+            label: '앱에서 직접 조회',
+            detail: '현재 위치가 담긴 조건이라 AI 서버로 보내지 않았어요.',
+            status: AiThoughtStatus.done,
+            debugInput: suggestion.prompt,
+            debugOutput: '조회 조건: ${lookup.domain.name} ${lookup.args}',
+          ),
+        ],
+      ),
+    );
+    _activeAssistantId = assistantId;
+    _activeClarification = null;
+    _pendingCards.clear();
+    _pendingSuggestions = const [];
+    _stoppedByUser = false;
+    isGenerating.value = true;
+
+    try {
+      final result = await executeDirectToolFallback(
+        userMessage: suggestion.prompt,
+        domains: [lookup.domain],
+        knownArgs: lookup.args,
+        shuttleRepository: _shuttleRepository,
+        subwayRepository: _subwayRepository,
+        weatherRepository: _weatherRepository,
+        noticeRepository: _noticeRepository,
+        busTimesLoader: _busTimesLoader,
+        cityBusLiveFetcher: _cityBusLiveFetcher,
+        cityBusStopsLoader: _cityBusStopsLoader,
+        nowProvider: _nowProvider,
+        onStep: _handleThoughtStep,
+        onCard: _handleInfoCard,
+        onSuggestions: _handleSuggestions,
+        onClarification: _handleClarification,
+      );
+      _finishThinking(assistantId, stopwatch, stopped: _stoppedByUser);
+      if (_stoppedByUser) {
+        _updateAssistantMessage(assistantId, content: '응답 생성을 멈췄어요.');
+        return;
+      }
+      final text = result.text.trim();
+      final failed = !result.succeeded || text.isEmpty;
+      _updateAssistantMessage(
+        assistantId,
+        content: failed ? '시간표를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' : text,
+        isError: failed,
+        cards: List<AiInfoCard>.unmodifiable(_pendingCards),
+      );
+      if (_pendingSuggestions.isNotEmpty) {
+        final origin = lookup.args['origin'];
+        pendingClarification.value = AiClarification(
+          question: '',
+          // 이어지는 선택지에도 현재 위치가 들어 있으므로 똑같이 앱에서 답한다.
+          suggestions: [
+            for (final s in _pendingSuggestions)
+              AiSuggestion(
+                label: s.label,
+                prompt: s.prompt,
+                localLookup: AiLocalLookup(
+                  lookup.domain,
+                  args: origin == null
+                      ? const {}
+                      : {'origin': origin, 'destination': s.label},
+                ),
+              ),
+          ],
+        );
+        _recordFollowUpOptions(assistantId, pendingClarification.value!);
+      }
+    } catch (_) {
+      _finishThinking(assistantId, stopwatch, stopped: true);
+      _updateAssistantMessage(
+        assistantId,
+        content: '시간표를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.',
+        isError: true,
+      );
+    } finally {
+      _resetActiveTurnState();
+    }
   }
 
   void _upsertStep(String messageId, AiThoughtStep step) {
@@ -338,16 +723,27 @@ class AiChatViewModel extends GetxController {
     final current = messages[idx];
     final updatedSteps = List<AiThoughtStep>.from(current.steps);
 
-    // 실제 도구 호출이 시작되면 '질문 의도 파악 중' 단계를 완료로 전환한다.
+    // 실제 도구 호출이 시작되면 '질문 의도 파악 중' 단계를 완료로 전환하고
+    // 모델이 어떤 도구 호출을 결정했는지 아웃풋으로 남긴다.
     final analyzeIdx = updatedSteps.indexWhere((s) => s.id == _analyzeStepId);
-    if (analyzeIdx != -1 &&
-        updatedSteps[analyzeIdx].status == AiThoughtStatus.running) {
-      _analyzeStopwatch?.stop();
-      updatedSteps[analyzeIdx] = updatedSteps[analyzeIdx].copyWith(
-        label: '질문 의도 파악 완료',
-        status: AiThoughtStatus.done,
-        elapsed: _analyzeStopwatch?.elapsed,
-      );
+    if (analyzeIdx != -1 && step.isTool && step.status == AiThoughtStatus.running) {
+      final prevAnalyze = updatedSteps[analyzeIdx];
+      final callDesc = step.debugInput ?? step.label;
+      final existingOut = prevAnalyze.debugOutput;
+      final nextOut = (existingOut == null || existingOut.isEmpty)
+          ? '모델 도구 호출 결정:\n$callDesc'
+          : '$existingOut\n\n$callDesc';
+      if (prevAnalyze.status == AiThoughtStatus.running) {
+        _analyzeStopwatch?.stop();
+        updatedSteps[analyzeIdx] = prevAnalyze.copyWith(
+          label: '질문 의도 파악 완료',
+          status: AiThoughtStatus.done,
+          elapsed: _analyzeStopwatch?.elapsed,
+          debugOutput: nextOut,
+        );
+      } else {
+        updatedSteps[analyzeIdx] = prevAnalyze.copyWith(debugOutput: nextOut);
+      }
     }
 
     // 추가 도구가 시작되면 임시 '답변 정리 중' 단계는 제거하고 도구 완료 후 다시 붙인다.
@@ -363,30 +759,46 @@ class AiChatViewModel extends GetxController {
     }
 
     final existingIdx = updatedSteps.indexWhere((s) => s.id == step.id);
-    if (existingIdx == -1) {
+    if (step.id == _composeStepId) {
+      // '답변 정리 완료' 단계는 항상 모든 도구 단계 뒤(맨 끝)에 위치하도록 정렬한다.
+      updatedSteps.removeWhere((s) => s.id == _composeStepId);
       updatedSteps.add(step);
+    } else if (existingIdx == -1) {
+      final composeIdx = updatedSteps.indexWhere((s) => s.id == _composeStepId);
+      if (composeIdx != -1) {
+        updatedSteps.insert(composeIdx, step);
+      } else {
+        updatedSteps.add(step);
+      }
       if (step.isTool) _toolCallsSinceCompact++;
     } else {
       updatedSteps[existingIdx] = step;
     }
 
-    // 모든 도구가 끝났고 아직 답변 토큰이 안 나왔다면 '답변 정리 중' 단계를 추가한다.
+    // 온디바이스 스트리밍 모드에서 모든 도구가 끝나고 답변 토큰 대기 중일 때만
+    // 임시 '답변 정리 중' 단계를 추가한다 (서버 모드는 단계가 일괄 도착한다).
     final hasRunningTool = updatedSteps.any(
       (s) => s.isTool && s.status == AiThoughtStatus.running,
     );
     final hasCompletedTool = updatedSteps.any(
       (s) => s.isTool && s.status != AiThoughtStatus.running,
     );
-    if (!hasRunningTool &&
+    if (!_client.isServerBacked &&
+        !hasRunningTool &&
         hasCompletedTool &&
         current.isThinking &&
         !updatedSteps.any((s) => s.id == _composeStepId)) {
       _composeStopwatch = Stopwatch()..start();
+      final toolSummaryInput = updatedSteps
+          .where((s) => s.isTool)
+          .map((s) => '• ${s.label}\n${s.debugOutput ?? s.detail ?? ''}')
+          .join('\n\n');
       updatedSteps.add(
-        const AiThoughtStep(
+        AiThoughtStep(
           id: _composeStepId,
           label: '조회한 정보로 답변 정리 중',
           status: AiThoughtStatus.running,
+          debugInput: toolSummaryInput.isEmpty ? null : toolSummaryInput,
         ),
       );
     }
@@ -519,13 +931,318 @@ class AiChatViewModel extends GetxController {
     );
   }
 
+  static const int _recentContextTurnWindow = 3;
+
+  ({
+    AiInfoCard? latest,
+    AiInfoCard? shuttle,
+    AiCityBusCard? cityBus,
+    AiSubwayCard? subway,
+    AiWeatherCard? weather,
+    AiNoticesCard? notices,
+    List<AiInfoCard> recentDistinctCards,
+  })
+  _findRecentContextCards({
+    required Set<String> excludeIds,
+    int maxTurns = _recentContextTurnWindow,
+  }) {
+    AiInfoCard? latest;
+    AiInfoCard? shuttle;
+    AiCityBusCard? cityBus;
+    AiSubwayCard? subway;
+    AiWeatherCard? weather;
+    AiNoticesCard? notices;
+    final recentDistinctCards = <AiInfoCard>[];
+    final seenKeys = <String>{};
+    var assistantTurnsSeen = 0;
+
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final msg = messages[i];
+      if (excludeIds.contains(msg.id) ||
+          msg.role != AiMessageRole.assistant ||
+          (msg.keepOnDevice && _client.isServerBacked) ||
+          (msg.text.isEmpty && msg.cards.isEmpty) ||
+          msg.isError) {
+        continue;
+      }
+      assistantTurnsSeen++;
+      for (final card in msg.cards.reversed) {
+        latest ??= card;
+        if (card is AiShuttleJourneyCard || card is AiShuttleDeparturesCard) {
+          shuttle ??= card;
+        } else if (card is AiCityBusCard) {
+          cityBus ??= card;
+        } else if (card is AiSubwayCard) {
+          subway ??= card;
+        } else if (card is AiWeatherCard) {
+          weather ??= card;
+        } else if (card is AiNoticesCard) {
+          notices ??= card;
+        }
+        if (recentDistinctCards.length < 2) {
+          final key = aiCardIdentityKey(card);
+          if (seenKeys.add(key)) {
+            recentDistinctCards.add(card);
+          }
+        }
+      }
+      if (assistantTurnsSeen >= maxTurns) break;
+    }
+    return (
+      latest: latest,
+      shuttle: shuttle,
+      cityBus: cityBus,
+      subway: subway,
+      weather: weather,
+      notices: notices,
+      recentDistinctCards: recentDistinctCards,
+    );
+  }
+
+  String _summarizeCardForContext(AiInfoCard card) {
+    return switch (card) {
+      final AiShuttleJourneyCard c => () {
+          final times = c.journeys
+              .take(2)
+              .map((j) => '${j.departureTime}→${j.arrivalTime}')
+              .join(', ');
+          return '셔틀 ${c.origin}→${c.destination}(${c.dateLabel}): '
+              '${times.isEmpty ? '없음' : times}';
+        }(),
+      final AiShuttleDeparturesCard c => () {
+          final times = c.departures
+              .take(2)
+              .map((d) => '${d.departureTime}(${d.routeName})')
+              .join(', ');
+          return '셔틀 ${c.campus}캠퍼스 출발(${c.dateLabel}): '
+              '${times.isEmpty ? '없음' : times}';
+        }(),
+      final AiCityBusCard c => () {
+          if (c.locationMode) {
+            final live = c.livePositions
+                .take(2)
+                .map((p) => '${p.routeName}번 ${p.currentStation}')
+                .join(', ');
+            final ref = c.referenceStopName ?? c.departureOrigin;
+            return '시내버스 실시간($ref): ${live.isEmpty ? '접근 없음' : live}';
+          }
+          final times = c.departures
+              .take(2)
+              .map((d) => '${d.routeName}번 ${d.departureTime}')
+              .join(', ');
+          final dest = c.destinationFilter != null ? '→${c.destinationFilter}' : '';
+          return '시내버스 ${c.campus}캠퍼스$dest: ${times.isEmpty ? '없음' : times}';
+        }(),
+      final AiSubwayCard c => () {
+          final dirs = c.trainsByDirection.entries
+              .where((e) => e.value.isNotEmpty)
+              .take(2)
+              .map((e) {
+                final first = e.value.first;
+                return '${e.key} ${first.departureTime}(${first.destination})';
+              })
+              .join(', ');
+          return '지하철 ${c.stationName}역(${c.dayType}): ${dirs.isEmpty ? '없음' : dirs}';
+        }(),
+      final AiWeatherCard c => () {
+          final label = c.targetLabel ?? '현재';
+          final temp = c.temperature != null
+              ? '${c.temperature}°C'
+              : (c.minTemp != null || c.maxTemp != null
+                    ? '${c.minTemp ?? '-'}~${c.maxTemp ?? '-'}°C'
+                    : '');
+          final rain = c.rainProbability != null ? ' 강수${c.rainProbability}%' : '';
+          return '날씨 ${c.campus}캠퍼스($label): $temp ${c.condition.label}$rain'.trim();
+        }(),
+      final AiNoticesCard c => () {
+          final titles = [
+            ...c.emergencyNotices.take(1).map((e) => '[긴급]${e.title}'),
+            ...c.notices.take(2).map((n) => n.title),
+          ].join(', ');
+          return '공지: ${titles.isEmpty ? '없음' : titles}';
+        }(),
+      final AiShuttleStationsCard c => () {
+          final names = c.stations.take(3).map((s) => s.name).join(', ');
+          return '셔틀 정류장(${c.totalCount ?? c.stations.length}곳): $names';
+        }(),
+    };
+  }
+
+  String? _buildRecentContextSummary(List<AiInfoCard> recentDistinctCards) {
+    if (recentDistinctCards.isEmpty) return null;
+    final joined = recentDistinctCards.map(_summarizeCardForContext).join(' | ');
+    if (joined.isEmpty) return null;
+    return joined.length > 300 ? joined.substring(0, 300) : joined;
+  }
+
+  String? _routeHintFromCard(AiInfoCard? card) {
+    return switch (card) {
+      final AiShuttleJourneyCard c => '${c.origin}에서 ${c.destination} 가는 셔틀',
+      final AiShuttleDeparturesCard c => '${c.campus}캠퍼스 전체 셔틀 시간표',
+      final AiCityBusCard c when c.isHeadingToCampus =>
+        '${c.referenceStopName ?? c.departureOrigin}에서 ${c.campus}캠퍼스 가는 시내버스',
+      final AiCityBusCard c when c.destinationFilter != null =>
+        '${c.campus}캠퍼스에서 ${c.destinationFilter} 가는 시내버스',
+      final AiCityBusCard c => '${c.campus}캠퍼스 전체 시내버스 시간표',
+      final AiSubwayCard c => '${c.stationName}역 1호선 지하철',
+      final AiWeatherCard c => '${c.campus}캠퍼스 날씨',
+      _ => null,
+    };
+  }
+
+  String? _crossDomainRouteHint(
+    AiToolDomain targetDomain,
+    AiInfoCard? latestCard,
+  ) {
+    if (latestCard == null) return null;
+    if (targetDomain == AiToolDomain.cityBus &&
+        latestCard is AiShuttleJourneyCard) {
+      return '${latestCard.origin}에서 ${latestCard.destination} 가는 시내버스';
+    }
+    if (targetDomain == AiToolDomain.shuttle &&
+        latestCard is AiShuttleStationsCard &&
+        latestCard.stations.length == 1) {
+      return '${latestCard.stations.first.name} 출발 셔틀';
+    }
+    if (targetDomain == AiToolDomain.shuttle && latestCard is AiCityBusCard) {
+      if (latestCard.isHeadingToCampus) {
+        final orig = latestCard.referenceStopName ?? latestCard.departureOrigin;
+        return '$orig에서 ${latestCard.campus}캠퍼스 가는 셔틀';
+      }
+      if (latestCard.destinationFilter != null &&
+          latestCard.destinationFilter!.isNotEmpty) {
+        return '${latestCard.campus}캠퍼스에서 ${latestCard.destinationFilter} 가는 셔틀';
+      }
+    }
+    if (targetDomain == AiToolDomain.subway) {
+      final place = switch (latestCard) {
+        final AiShuttleJourneyCard c => '${c.destination} ${c.origin}',
+        final AiCityBusCard c => '${c.destinationFilter ?? ''} ${c.departureOrigin}',
+        _ => '',
+      };
+      if (place.contains('천안아산') || place.contains('아산역') || place.contains('KTX')) {
+        return '아산역 1호선 지하철';
+      }
+      if (place.contains('천안역')) {
+        return '천안역 1호선 지하철';
+      }
+    }
+    return null;
+  }
+
+  bool _isCrossDomainFollowUp(String text) {
+    return RegExp(
+      r'대신|말고|내려|내리|갈아|환승|그럼|아니면|타고|거기|그쪽|같은\s*곳',
+    ).hasMatch(text.toLowerCase());
+  }
+
+  String? _buildInheritedRouteHint(
+    String text,
+    ({
+      AiInfoCard? latest,
+      AiInfoCard? shuttle,
+      AiCityBusCard? cityBus,
+      AiSubwayCard? subway,
+      AiWeatherCard? weather,
+      AiNoticesCard? notices,
+      List<AiInfoCard> recentDistinctCards,
+    })
+    recentCards,
+  ) {
+    final domains = detectAiToolDomains(text);
+    final lower = text.toLowerCase();
+    final hasExplicitPlace = RegExp(
+      r'(천안아산|아산역|천안역|배방|온양|탕정|쌍용|두정|봉명|신창|ktx|터미널|충무|지중해|차암|각원사|아캠|천캠|아산캠|천안캠)',
+      caseSensitive: false,
+    ).hasMatch(lower);
+    final asksReversal = RegExp(
+      r'반대|거꾸로|돌아오|돌아가|복귀|오는\s*(?:차|셔틀|버스|건|거)',
+    ).hasMatch(lower);
+    if (hasExplicitPlace ||
+        lower.contains('전체') ||
+        lower.contains('모두') ||
+        lower.contains('전부')) {
+      return null;
+    }
+    if (asksReversal) {
+      final latest = recentCards.latest;
+      if (latest is AiShuttleJourneyCard &&
+          (domains.isEmpty || domains.contains(AiToolDomain.shuttle))) {
+        return '${latest.destination}에서 ${latest.origin} 가는 셔틀';
+      }
+      return null;
+    }
+    if (domains.length == 1) {
+      final target = domains.single;
+      final sameDomain = switch (target) {
+        AiToolDomain.shuttle => _routeHintFromCard(recentCards.shuttle),
+        AiToolDomain.cityBus => _routeHintFromCard(recentCards.cityBus),
+        AiToolDomain.subway => _routeHintFromCard(recentCards.subway),
+        AiToolDomain.weather => _routeHintFromCard(recentCards.weather),
+        _ => null,
+      };
+      // 수단을 바꿔 이어 묻는 경우("대신 시내버스는?", "내려서 지하철은?")는
+      // 직전 카드의 목적지·역을 교차 도메인으로 자연스럽게 이어받는다.
+      if (_isCrossDomainFollowUp(text)) {
+        final crossDomain = _crossDomainRouteHint(target, recentCards.latest);
+        if (crossDomain != null) return crossDomain;
+      }
+      return sameDomain;
+    }
+    // "수업이 4시에 끝나는데 그 이후는?", "막차는?", "내일은?"처럼
+    // 도메인 단어를 생략한 순수 후속 질문도 직전 카드 맥락(교통·날씨)을 이어받는다.
+    if (domains.isEmpty && recentCards.latest != null) {
+      final isTimeOrScheduleFollowUp = RegExp(
+        r'이후|이전|전에|후에|뒤에|끝나|마치|\d+\s*시|\d+\s*분|내일|모레|주말|평일|[월화수목금토일]요일|오전|오후|저녁|밤|첫차|막차|다음|그\s*다음|또\s*있|더\s*있|언제|몇\s*(?:시|대|편)',
+      ).hasMatch(lower);
+      if (isTimeOrScheduleFollowUp) {
+        return _routeHintFromCard(recentCards.latest);
+      }
+    }
+    return null;
+  }
+
+  List<({String role, String text})> _buildServerHistory({
+    required Set<String> excludeIds,
+  }) {
+    final eligible = messages
+        .where(
+          (m) =>
+              !excludeIds.contains(m.id) &&
+              !m.keepOnDevice &&
+              !m.isError &&
+              m.text.trim().isNotEmpty,
+        )
+        .toList();
+    final maxMessages = _recentContextTurnWindow * 2;
+    final recent = eligible.length > maxMessages
+        ? eligible.sublist(eligible.length - maxMessages)
+        : eligible;
+
+    return recent
+        .map(
+          (m) => (
+            role: m.role == AiMessageRole.user ? 'user' : 'assistant',
+            text: (m.role == AiMessageRole.user
+                    ? (m.effectivePrompt ?? m.text)
+                    : stripAiCardMarkers(m.text))
+                .trim(),
+          ),
+        )
+        .toList();
+  }
+
   /// 모호한 단독 질문("셔틀 시간표좀", "지하철 시간표좀" 등)은
   /// 3B 모델 호출 전에 확정적으로 역질문 + 선택 버튼을 입력창 위에 즉시 띄운다.
   Future<bool> _tryHandlePreClarification({
     required String text,
     required String userMessageId,
+    required String assistantId,
     required Stopwatch stopwatch,
     AiNearbyPlace? nearbyPlace,
+    bool skipShuttle = false,
+    bool skipCityBus = false,
+    bool skipSubway = false,
   }) async {
     isGenerating.value = true;
     try {
@@ -536,12 +1253,29 @@ class AiChatViewModel extends GetxController {
         onStationsLoaded: (s) => _stationsCache = s,
         nowProvider: _nowProvider,
         nearbyPlace: nearbyPlace,
+        skipShuttle: skipShuttle,
+        skipCityBus: skipCityBus,
+        skipSubway: skipSubway,
       );
       if (pre == null) return false;
 
-      stopwatch.stop();
-      pendingClarification.value = pre.clarification;
-      _pendingClarificationUserMsgId = userMessageId;
+      messages.add(
+        AiChatMessage(
+          id: assistantId,
+          role: AiMessageRole.assistant,
+          text: '',
+          createdAt: DateTime.now(),
+          keepOnDevice: !_client.isServerBacked,
+          isThinking: true,
+          steps: [pre.step],
+        ),
+      );
+      _showClarification(
+        assistantId: assistantId,
+        userMessageId: userMessageId,
+        clarification: pre.clarification,
+        stopwatch: stopwatch,
+      );
       _activeAssistantId = null;
       isGenerating.value = false;
       return true;
@@ -549,6 +1283,20 @@ class AiChatViewModel extends GetxController {
       // 사전 확인 실패 시 정상적으로 AI 경로로 폴백한다.
       return false;
     }
+  }
+
+  String _buildAnalyzeDebugInput(String turnPrompt) {
+    final sections = <String>[];
+    final sys = _client.activeSystemInstructions.trim();
+    if (sys.isNotEmpty) {
+      sections.add('=== SYSTEM INSTRUCTION ===\n$sys');
+    }
+    final toolsSchema = _client.toolsSchemaSummary.trim();
+    if (toolsSchema.isNotEmpty) {
+      sections.add('=== REGISTERED TOOLS ===\n$toolsSchema');
+    }
+    sections.add('=== USER TURN PROMPT ===\n$turnPrompt');
+    return sections.join('\n\n');
   }
 
   List<AiThoughtStep> _buildInitialSteps({
@@ -564,7 +1312,7 @@ class AiChatViewModel extends GetxController {
           id: _initStepId,
           label: '기기 내 AI 세션 준비 중',
           status: AiThoughtStatus.running,
-          debugInput: systemPrompt.isEmpty ? null : systemPrompt,
+          debugInput: systemPrompt.isEmpty ? '(시스템 프롬프트 없음)' : systemPrompt,
         ),
       ];
     }
@@ -584,7 +1332,7 @@ class AiChatViewModel extends GetxController {
         id: _analyzeStepId,
         label: '질문 의도 파악 중',
         status: AiThoughtStatus.running,
-        debugInput: turnPrompt,
+        debugInput: _buildAnalyzeDebugInput(turnPrompt),
       ),
     ];
   }
@@ -597,7 +1345,7 @@ class AiChatViewModel extends GetxController {
         id: _analyzeStepId,
         label: '질문 의도 파악 중',
         status: AiThoughtStatus.running,
-        debugInput: turnPrompt,
+        debugInput: _buildAnalyzeDebugInput(turnPrompt),
       ),
     );
   }
@@ -616,11 +1364,33 @@ class AiChatViewModel extends GetxController {
       final ready = await ensureInitialized();
       initSw.stop();
       if (_stoppedByUser) {
+        _upsertStep(
+          assistantId,
+          AiThoughtStep(
+            id: _initStepId,
+            label: '기기 내 AI 세션 준비 중지',
+            status: AiThoughtStatus.failed,
+            elapsed: initSw.elapsed,
+            debugInput: systemPrompt.isEmpty ? '(시스템 프롬프트 없음)' : systemPrompt,
+            debugOutput: '사용자가 세션 준비를 중지했습니다.',
+          ),
+        );
         _finishThinking(assistantId, stopwatch, stopped: true);
         _updateAssistantMessage(assistantId, content: '응답 생성을 멈췄어요.');
         return false;
       }
       if (!ready) {
+        _upsertStep(
+          assistantId,
+          AiThoughtStep(
+            id: _initStepId,
+            label: '기기 내 AI 세션 준비 실패',
+            status: AiThoughtStatus.failed,
+            elapsed: initSw.elapsed,
+            debugInput: systemPrompt.isEmpty ? '(시스템 프롬프트 없음)' : systemPrompt,
+            debugOutput: '온디바이스 AI 세션 초기화에 실패했습니다.',
+          ),
+        );
         _finishThinking(assistantId, stopwatch, stopped: true);
         _updateAssistantMessage(
           assistantId,
@@ -629,6 +1399,10 @@ class AiChatViewModel extends GetxController {
         );
         return false;
       }
+      final toolsSchema = _client.toolsSchemaSummary.trim();
+      final initOutput = toolsSchema.isEmpty
+          ? '세션 초기화 완료'
+          : '세션 초기화 완료\n\n=== REGISTERED TOOLS ===\n$toolsSchema';
       _upsertStep(
         assistantId,
         AiThoughtStep(
@@ -636,7 +1410,8 @@ class AiChatViewModel extends GetxController {
           label: '기기 내 AI 세션 준비 완료',
           status: AiThoughtStatus.done,
           elapsed: initSw.elapsed,
-          debugInput: systemPrompt.isEmpty ? null : systemPrompt,
+          debugInput: systemPrompt.isEmpty ? '(시스템 프롬프트 없음)' : systemPrompt,
+          debugOutput: initOutput,
         ),
       );
       _startAnalyzeStep(assistantId, turnPrompt);
@@ -653,6 +1428,17 @@ class AiChatViewModel extends GetxController {
       }
       compactSw.stop();
       if (_stoppedByUser) {
+        _upsertStep(
+          assistantId,
+          AiThoughtStep(
+            id: _compactStepId,
+            label: '이전 대화 메모리 정리 중지',
+            status: AiThoughtStatus.failed,
+            elapsed: compactSw.elapsed,
+            debugInput: compactSummary,
+            debugOutput: '사용자가 메모리 정리를 중지했습니다.',
+          ),
+        );
         _finishThinking(assistantId, stopwatch, stopped: true);
         _updateAssistantMessage(assistantId, content: '응답 생성을 멈췄어요.');
         return false;
@@ -661,6 +1447,12 @@ class AiChatViewModel extends GetxController {
         _turnsSinceCompact = 0;
         _toolCallsSinceCompact = 0;
       }
+      final activeSys = _client.activeSystemInstructions.trim();
+      final compactOutput = compacted
+          ? (activeSys.isEmpty
+                ? '세션 재생성 완료 (최근 맥락만 유지)'
+                : '세션 재생성 완료\n\n=== ACTIVE SYSTEM INSTRUCTION ===\n$activeSys')
+          : '메모리 정리 건너뜀 (기존 세션 유지)';
       _upsertStep(
         assistantId,
         AiThoughtStep(
@@ -670,11 +1462,25 @@ class AiChatViewModel extends GetxController {
           status: AiThoughtStatus.done,
           elapsed: compactSw.elapsed,
           debugInput: compactSummary,
+          debugOutput: compactOutput,
         ),
       );
       _startAnalyzeStep(assistantId, turnPrompt);
     }
     return true;
+  }
+
+  void _attachStepOutput(String assistantId, String output) {
+    final current = _findMessage(assistantId);
+    if (current == null || current.steps.isEmpty) return;
+    final updated = List<AiThoughtStep>.from(current.steps);
+    final composeIdx = updated.indexWhere((s) => s.id == _composeStepId);
+    final targetIdx = composeIdx != -1
+        ? composeIdx
+        : updated.indexWhere((s) => s.id == _analyzeStepId);
+    if (targetIdx == -1) return;
+    updated[targetIdx] = updated[targetIdx].copyWith(debugOutput: output);
+    _updateAssistantMessage(assistantId, steps: updated);
   }
 
   void _handleGenerationError({
@@ -685,10 +1491,20 @@ class AiChatViewModel extends GetxController {
     required bool isStreamError,
   }) {
     _finishThinking(assistantId, stopwatch, stopped: _stoppedByUser);
+    _attachStepOutput(
+      assistantId,
+      _stoppedByUser ? '[사용자 중지]\n$error' : '[오류]\n$error',
+    );
     if (isStreamError && _stoppedByUser) {
       if (!hasBuffer) {
         _updateAssistantMessage(assistantId, content: '응답 생성을 멈췄어요.');
       }
+    } else if (error is ServerAiException) {
+      _updateAssistantMessage(
+        assistantId,
+        content: error.message,
+        isError: true,
+      );
     } else if (isAiContextWindowExceededError(error)) {
       _updateAssistantMessage(
         assistantId,
@@ -704,10 +1520,76 @@ class AiChatViewModel extends GetxController {
     }
   }
 
+  String _buildFullDebugInputPrompt({
+    required String turnPrompt,
+    required List<AiThoughtStep> steps,
+  }) {
+    final sections = <String>[];
+    final sys = _client.activeSystemInstructions.trim();
+    if (sys.isNotEmpty) {
+      sections.add('=== SYSTEM INSTRUCTION ===\n$sys');
+    }
+    final toolsSchema = _client.toolsSchemaSummary.trim();
+    if (toolsSchema.isNotEmpty) {
+      sections.add('=== REGISTERED TOOLS ===\n$toolsSchema');
+    }
+    sections.add('=== USER TURN PROMPT ===\n$turnPrompt');
+
+    final toolSteps = steps.where((s) => s.isTool).toList();
+    if (toolSteps.isNotEmpty) {
+      final toolLog = toolSteps
+          .map((s) {
+            final buf = StringBuffer('• ${s.label}');
+            if (s.debugInput != null && s.debugInput!.isNotEmpty) {
+              buf.write('\n  input: ${s.debugInput}');
+            }
+            if (s.debugOutput != null && s.debugOutput!.isNotEmpty) {
+              buf.write('\n  output: ${s.debugOutput}');
+            }
+            return buf.toString();
+          })
+          .join('\n');
+      sections.add('=== TOOL CALLS & RESULTS ===\n$toolLog');
+    }
+    return sections.join('\n\n');
+  }
+
+  Future<({String fullInput, AiTokenUsage? usage})> _buildDebugTelemetry({
+    required String turnPrompt,
+    required String rawOutput,
+    required List<AiThoughtStep> steps,
+  }) async {
+    final fullInput = _buildFullDebugInputPrompt(
+      turnPrompt: turnPrompt,
+      steps: steps,
+    );
+    if (!kDebugMode) {
+      return (fullInput: fullInput, usage: null);
+    }
+    final results = await Future.wait<Object?>([
+      _client.countTokens(fullInput),
+      _client.countTokens(rawOutput),
+      _client.getTokenLimit(),
+    ]);
+    final inRes = results[0] as ({int count, bool isExact});
+    final outRes = results[1] as ({int count, bool isExact});
+    final limit = results[2] as int?;
+    return (
+      fullInput: fullInput,
+      usage: AiTokenUsage(
+        inputTokens: inRes.count,
+        outputTokens: outRes.count,
+        isExact: inRes.isExact && outRes.isExact,
+        tokenLimit: limit,
+      ),
+    );
+  }
+
   Future<bool> _recoverMissingToolCall({
     required String assistantId,
     required String userMessageId,
     required String userText,
+    required String turnPrompt,
     required List<AiToolDomain> domains,
     required String rawModelText,
     required Stopwatch stopwatch,
@@ -739,10 +1621,13 @@ class AiChatViewModel extends GetxController {
 
     final clarification = _activeClarification;
     if (clarification != null && _pendingCards.isEmpty) {
-      stopwatch.stop();
-      messages.removeWhere((m) => m.id == assistantId);
-      pendingClarification.value = clarification;
-      _pendingClarificationUserMsgId = userMessageId;
+      _showClarification(
+        assistantId: assistantId,
+        userMessageId: userMessageId,
+        clarification: clarification,
+        stopwatch: stopwatch,
+        rawModelText: rawModelText,
+      );
       return true;
     }
 
@@ -757,10 +1642,19 @@ class AiChatViewModel extends GetxController {
           : updated.indexWhere((s) => s.id == _analyzeStepId);
       if (targetIdx != -1) {
         final modelPreview =
-            rawModelText.trim().isEmpty ? '(빈 응답)' : rawModelText.trim();
+            rawModelText.trim().isEmpty ? '(빈 응답)' : rawModelText;
+        final telemetry = kDebugMode
+            ? await _buildDebugTelemetry(
+                turnPrompt: turnPrompt,
+                rawOutput: rawModelText,
+                steps: updated,
+              )
+            : null;
         updated[targetIdx] = updated[targetIdx].copyWith(
+          debugInput: telemetry?.fullInput,
           debugOutput:
-              '[도구 미호출 감지 → 직접 조회 복구]\n원본 모델 응답: $modelPreview\n복구 응답: ${result.text}',
+              '[도구 미호출 감지 → 직접 조회 복구]\n원본 모델 응답:\n$modelPreview\n\n복구 응답:\n${result.text}',
+          tokenUsage: telemetry?.usage,
         );
         updatedSteps = updated;
       }
@@ -780,18 +1674,21 @@ class AiChatViewModel extends GetxController {
         suggestions: _pendingSuggestions,
       );
       _pendingClarificationUserMsgId = null;
+      _recordFollowUpOptions(assistantId, pendingClarification.value!);
     }
     _turnsSinceCompact++;
     return true;
   }
 
-  void _finalizeAssistantTurn({
+  Future<void> _finalizeAssistantTurn({
     required String assistantId,
     required String userMessageId,
+    required String turnPrompt,
     required String rawBufferText,
     required Stopwatch stopwatch,
     bool forceContentUpdate = false,
-  }) {
+    String? nearbyOfferQuestion,
+  }) async {
     _finishThinking(assistantId, stopwatch, stopped: _stoppedByUser);
     final clarification = _activeClarification;
     final current = _findMessage(assistantId);
@@ -801,9 +1698,13 @@ class AiChatViewModel extends GetxController {
         (current?.cards.isEmpty ?? true);
 
     if (useClarificationText) {
-      messages.removeWhere((m) => m.id == assistantId);
-      pendingClarification.value = clarification;
-      _pendingClarificationUserMsgId = userMessageId;
+      _showClarification(
+        assistantId: assistantId,
+        userMessageId: userMessageId,
+        clarification: clarification,
+        stopwatch: stopwatch,
+        rawModelText: rawBufferText,
+      );
       return;
     }
 
@@ -818,7 +1719,9 @@ class AiChatViewModel extends GetxController {
       return;
     }
 
-    final rawText = rawBufferText;
+    // 스트리밍으로 이미 보여 준 본문을 서버가 검증 후 고쳤다면 고친 본문으로 바꾼다.
+    final serverCorrectedText = _client.consumeCorrectedText();
+    final rawText = serverCorrectedText ?? rawBufferText;
     final verification = _pendingCards.isNotEmpty
         ? verifyAnswerAgainstCards(
             modelText: rawText,
@@ -827,6 +1730,7 @@ class AiChatViewModel extends GetxController {
         : (text: rawText, corrected: false, reason: null);
 
     List<AiThoughtStep>? updatedSteps;
+    final serverUsage = _client.consumeLastTurnUsage();
     if (current != null && current.steps.isNotEmpty) {
       final updated = List<AiThoughtStep>.from(current.steps);
       final composeIdx = updated.indexWhere((s) => s.id == _composeStepId);
@@ -834,10 +1738,28 @@ class AiChatViewModel extends GetxController {
           ? composeIdx
           : updated.indexWhere((s) => s.id == _analyzeStepId);
       if (targetIdx != -1) {
+        final existingStep = updated[targetIdx];
+        final useServerTelemetry =
+            serverUsage != null &&
+            (existingStep.debugInput != null || _client.isServerBacked);
+        final telemetry = (!useServerTelemetry && kDebugMode)
+            ? await _buildDebugTelemetry(
+                turnPrompt: turnPrompt,
+                rawOutput: rawText,
+                steps: updated,
+              )
+            : null;
         final debugOut = verification.corrected
-            ? '[시각 검증 교정: ${verification.reason}]\n원본: $rawText\n교정: ${verification.text}'
-            : rawText;
-        updated[targetIdx] = updated[targetIdx].copyWith(debugOutput: debugOut);
+            ? '[시각 검증 교정: ${verification.reason}]\n원본:\n$rawText\n\n교정:\n${verification.text}'
+            : (existingStep.debugOutput ?? rawText);
+        final hasServerCompose = _client.isServerBacked && serverUsage != null;
+        updated[targetIdx] = existingStep.copyWith(
+          debugInput: hasServerCompose
+              ? (existingStep.debugInput ?? telemetry?.fullInput)
+              : (telemetry?.fullInput ?? existingStep.debugInput),
+          debugOutput: debugOut,
+          tokenUsage: serverUsage ?? telemetry?.usage,
+        );
         updatedSteps = updated;
       }
     }
@@ -845,7 +1767,10 @@ class AiChatViewModel extends GetxController {
     // 답변 텍스트 정리가 끝난 시점에 시각 검증을 마친 본문과 정보 카드를 함께 노출한다.
     _updateAssistantMessage(
       assistantId,
-      content: (verification.corrected || forceContentUpdate)
+      content:
+          (verification.corrected ||
+              forceContentUpdate ||
+              serverCorrectedText != null)
           ? verification.text
           : null,
       steps: updatedSteps,
@@ -859,6 +1784,20 @@ class AiChatViewModel extends GetxController {
         suggestions: _pendingSuggestions,
       );
       _pendingClarificationUserMsgId = null;
+      _recordFollowUpOptions(assistantId, pendingClarification.value!);
+    } else if (nearbyOfferQuestion != null &&
+        !_stoppedByUser &&
+        _pendingCards.length == 1) {
+      final offer = buildNearbyOriginOffer(
+        nearbyOfferQuestion,
+        nearbyPlace: nearbyPlace.value,
+        answeredCard: _pendingCards.single,
+      );
+      if (offer != null) {
+        pendingClarification.value = offer;
+        _pendingClarificationUserMsgId = null;
+        _recordFollowUpOptions(assistantId, offer);
+      }
     }
     _turnsSinceCompact++;
   }
@@ -881,6 +1820,7 @@ class AiChatViewModel extends GetxController {
     String rawText, {
     String? displayText,
     String? replaceUserMessageId,
+    List<AiThoughtStep> askedSteps = const [],
   }) async {
     final trimmed = rawText.trim();
     if (trimmed.isEmpty || isGenerating.value) return;
@@ -894,17 +1834,25 @@ class AiChatViewModel extends GetxController {
         replaceUserMessageId ??
         (matchedSuggestion != null ? _pendingClarificationUserMsgId : null);
 
+    final carriedSteps = matchedSuggestion == null
+        ? askedSteps
+        : _takeAskedSteps(matchedSuggestion);
+
     // 새 턴이 시작되면 기존 입력창 위 역질문 창은 즉시 닫는다.
     pendingClarification.value = null;
     _pendingClarificationUserMsgId = null;
 
+    if (matchedSuggestion?.localLookup != null) {
+      return _answerOnDevice(matchedSuggestion!, displayText: trimmed);
+    }
+
     final text = matchedSuggestion?.prompt ?? trimmed;
+    final preservedOriginalText =
+        (matchedSuggestion != null && effectiveReplaceId != null)
+            ? _findMessage(effectiveReplaceId)?.text
+            : null;
     final bubbleText =
-        (displayText ??
-                (matchedSuggestion != null && effectiveReplaceId != null
-                    ? matchedSuggestion.prompt
-                    : trimmed))
-            .trim();
+        (displayText ?? preservedOriginalText ?? trimmed).trim();
 
     late final String userMessageId;
     final replaceIdx = effectiveReplaceId == null
@@ -912,7 +1860,10 @@ class AiChatViewModel extends GetxController {
         : messages.indexWhere((m) => m.id == effectiveReplaceId);
     if (replaceIdx != -1) {
       userMessageId = messages[replaceIdx].id;
-      messages[replaceIdx] = messages[replaceIdx].copyWith(text: bubbleText);
+      messages[replaceIdx] = messages[replaceIdx].copyWith(
+        text: bubbleText,
+        keepOnDevice: !_client.isServerBacked,
+      );
     } else {
       userMessageId = _nextId();
       messages.add(
@@ -921,6 +1872,7 @@ class AiChatViewModel extends GetxController {
           role: AiMessageRole.user,
           text: bubbleText,
           createdAt: DateTime.now(),
+          keepOnDevice: !_client.isServerBacked,
         ),
       );
     }
@@ -937,20 +1889,68 @@ class AiChatViewModel extends GetxController {
     final nearby = nearbyPlace.value;
     unawaited(refreshNearbyPlace());
 
-    if (displayText == null && matchedSuggestion == null) {
+    final recentCards = _findRecentContextCards(
+      excludeIds: {userMessageId, assistantId},
+    );
+
+    // 서버 AI는 기본값으로 바로 답하고 정말 모호할 때만 스스로 되묻는다.
+    if (displayText == null && matchedSuggestion == null && !_serverCanAnswer) {
+      final allowCrossFollowUp = _isCrossDomainFollowUp(text);
+      final hasCrossShuttle =
+          allowCrossFollowUp &&
+          _crossDomainRouteHint(AiToolDomain.shuttle, recentCards.latest) !=
+              null;
+      final hasCrossBus =
+          allowCrossFollowUp &&
+          _crossDomainRouteHint(AiToolDomain.cityBus, recentCards.latest) !=
+              null;
+      final hasCrossSubway =
+          allowCrossFollowUp &&
+          _crossDomainRouteHint(AiToolDomain.subway, recentCards.latest) !=
+              null;
       final handled = await _tryHandlePreClarification(
         text: text,
         userMessageId: userMessageId,
+        assistantId: assistantId,
         stopwatch: stopwatch,
-        nearbyPlace: nearby,
+        // 한도 소진으로 기기 내 AI가 답하더라도 질문은 서버를 먼저 거치므로 위치를 넣지 않는다.
+        nearbyPlace: _client.isServerBacked ? null : nearby,
+        skipShuttle: recentCards.shuttle != null || hasCrossShuttle,
+        skipCityBus: recentCards.cityBus != null || hasCrossBus,
+        skipSubway: recentCards.subway != null || hasCrossSubway,
       );
       if (handled) return;
     }
 
-    final locationRewrite = (displayText == null && matchedSuggestion == null)
+    final inheritedRouteHint =
+        (displayText == null && matchedSuggestion == null)
+        ? _buildInheritedRouteHint(text, recentCards)
+        : null;
+    final locationRewrite =
+        (displayText == null &&
+            matchedSuggestion == null &&
+            inheritedRouteHint == null &&
+            // 위치에서 알아낸 정류장 이름은 AI 서버로 보내지 않는다.
+            !_client.isServerBacked)
         ? applyNearbyOriginIfNeeded(text, nearby)
         : null;
-    final effectiveText = locationRewrite?.rewrittenPrompt ?? text;
+    final contextHint =
+        inheritedRouteHint ??
+        (displayText == null && matchedSuggestion == null && _serverCanAnswer
+            ? buildDefaultSubwayStationHint(text)
+            : null);
+    final effectiveText = contextHint != null
+        ? '$text\n($contextHint)'
+        : (locationRewrite?.rewrittenPrompt ?? text);
+
+    // 실제 모델에 전달된 선택/이어받기 결합 문맥을 사용자 메시지에 내부 기록해
+    // 다음 턴 히스토리 동기화 시 UI 말풍선을 건드리지 않고도 정확한 경로가 유지되게 한다.
+    final userMsgIdx = messages.indexWhere((m) => m.id == userMessageId);
+    if (userMsgIdx != -1 && effectiveText != messages[userMsgIdx].text) {
+      messages[userMsgIdx] = messages[userMsgIdx].copyWith(
+        effectivePrompt: effectiveText,
+      );
+    }
 
     final requiredDomains = detectAiToolDomains(effectiveText);
     final gateStreamingUntilTool = requiredDomains.isNotEmpty;
@@ -958,6 +1958,7 @@ class AiChatViewModel extends GetxController {
     final needsInit = !isInitialized.value;
     final needsCompact =
         !needsInit &&
+        !_client.isServerBacked &&
         (_turnsSinceCompact >= _maxTurnsBeforeCompact ||
             _toolCallsSinceCompact >= _maxToolCallsBeforeCompact);
     final compactSummary = needsCompact
@@ -969,13 +1970,36 @@ class AiChatViewModel extends GetxController {
     final turnPrompt = _client.formatTurnPrompt(effectiveText);
     final systemPrompt = _client.systemInstructions;
 
+    // 서버 기반 클라이언트에는 최근 3턴 텍스트 히스토리와 직전 카드 요약 1줄을 함께 동기화한다.
+    if (_client.isServerBacked) {
+      _client.syncConversationHistory(
+        _buildServerHistory(excludeIds: {userMessageId, assistantId}),
+        recentContext: _buildRecentContextSummary(
+          recentCards.recentDistinctCards,
+        ),
+      );
+    }
+
     final initialSteps = <AiThoughtStep>[
+      ...carriedSteps,
+      if (contextHint != null)
+        AiThoughtStep(
+          id: 'context_hint',
+          label: inheritedRouteHint != null
+              ? '이전 대화의 조건 이어받기'
+              : '설정한 기본 역 적용',
+          detail: contextHint,
+          status: AiThoughtStatus.done,
+        ),
       if (locationRewrite != null)
         AiThoughtStep(
           id: 'nearby_origin',
           label: '현재 위치 기준 출발지 적용',
           detail: locationRewrite.appliedPlace.badgeText,
           status: AiThoughtStatus.done,
+          debugInput:
+              '원본 질문: $text\n감지된 위치: ${locationRewrite.appliedPlace.stationName} (${locationRewrite.appliedPlace.distanceLabel})',
+          debugOutput: '적용된 질문: ${locationRewrite.rewrittenPrompt}',
         ),
       ..._buildInitialSteps(
         needsInit: needsInit,
@@ -995,6 +2019,7 @@ class AiChatViewModel extends GetxController {
         role: AiMessageRole.assistant,
         text: '',
         createdAt: startedAt,
+        keepOnDevice: !_client.isServerBacked,
         isThinking: true,
         thinkingStartedAt: startedAt,
         steps: initialSteps,
@@ -1044,11 +2069,34 @@ class AiChatViewModel extends GetxController {
               clarification != null &&
               _pendingCards.isEmpty &&
               (current?.cards.isEmpty ?? true);
+          final streamedText = useClarification
+              ? clarification.question
+              : buffer.toString();
+          // 스트리밍 중 완료된 `[[card:...]]` 마커 개수만큼 해당 슬롯 카드를 순차적으로 인라인 노출한다.
+          List<AiInfoCard>? inlineReadyCards;
+          if (!useClarification && _pendingCards.isNotEmpty) {
+            final slotCounts = countCompletedAiCardSlots(streamedText);
+            if (slotCounts.isNotEmpty) {
+              final usedPerSlot = <String, int>{};
+              final matched = <AiInfoCard>[];
+              for (final card in _pendingCards) {
+                final slot = aiCardSlotName(card);
+                final allowed = slotCounts[slot] ?? 0;
+                final used = usedPerSlot[slot] ?? 0;
+                if (used < allowed) {
+                  usedPerSlot[slot] = used + 1;
+                  matched.add(card);
+                }
+              }
+              if (matched.isNotEmpty) {
+                inlineReadyCards = List<AiInfoCard>.unmodifiable(matched);
+              }
+            }
+          }
           _updateAssistantMessage(
             assistantId,
-            content: useClarification
-                ? clarification.question
-                : buffer.toString(),
+            content: streamedText,
+            cards: inlineReadyCards,
           );
         },
         onError: (Object error) {
@@ -1071,6 +2119,10 @@ class AiChatViewModel extends GetxController {
       await completer.future;
       if (_stoppedByUser) {
         _finishThinking(assistantId, stopwatch, stopped: true);
+        _attachStepOutput(
+          assistantId,
+          buffer.isEmpty ? '[사용자 중지] (출력 없음)' : '[사용자 중지]\n${buffer.toString()}',
+        );
         if (!streamVisible || buffer.isEmpty) {
           _updateAssistantMessage(assistantId, content: '응답 생성을 멈췄어요.');
         }
@@ -1078,7 +2130,11 @@ class AiChatViewModel extends GetxController {
       }
       if (streamError != null) return;
 
+      final fellBackToOnDevice =
+          _findMessage(assistantId)?.steps.any((s) => s.id == 'server_fallback') ??
+          false;
       final missingToolCall =
+          (!_client.isServerBacked || fellBackToOnDevice) &&
           requiredDomains.isNotEmpty &&
           !_hasToolCallInTurn &&
           _pendingCards.isEmpty &&
@@ -1089,6 +2145,7 @@ class AiChatViewModel extends GetxController {
           assistantId: assistantId,
           userMessageId: userMessageId,
           userText: effectiveText,
+          turnPrompt: turnPrompt,
           domains: requiredDomains,
           rawModelText: buffer.toString(),
           stopwatch: stopwatch,
@@ -1096,12 +2153,21 @@ class AiChatViewModel extends GetxController {
         if (recovered || _stoppedByUser) return;
       }
 
-      _finalizeAssistantTurn(
+      await _finalizeAssistantTurn(
         assistantId: assistantId,
         userMessageId: userMessageId,
+        turnPrompt: turnPrompt,
         rawBufferText: buffer.toString(),
         stopwatch: stopwatch,
         forceContentUpdate: !streamVisible,
+        // 선택지로 고른 질문이나 직전 경로를 이어받은 질문은 출발지가 이미 정해져 있다.
+        nearbyOfferQuestion:
+            _client.isServerBacked &&
+                displayText == null &&
+                matchedSuggestion == null &&
+                inheritedRouteHint == null
+            ? text
+            : null,
       );
     } catch (error) {
       _handleGenerationError(
@@ -1112,6 +2178,10 @@ class AiChatViewModel extends GetxController {
         isStreamError: false,
       );
     } finally {
+      final latestQuota = _client.latestQuota;
+      if (latestQuota != null) {
+        dailyQuota.value = latestQuota;
+      }
       _resetActiveTurnState();
     }
   }
@@ -1128,8 +2198,10 @@ class AiChatViewModel extends GetxController {
     try {
       final stations =
           _stationsCache ??= await _shuttleRepository.fetchStations();
-      final now = DateTime.now();
-      final dateStr = DateFormat('yyyy-MM-dd').format(now);
+      final now = (_nowProvider ?? DateTime.now)();
+      // 오늘이 아니라 카드에 적힌 날짜의 반대 방향을 조회한다.
+      final targetDay = parseAiDateLabel(card.dateLabel, now) ?? now;
+      final dateStr = DateFormat('yyyy-MM-dd').format(targetDay);
       final res = await queryShuttleJourney(
         shuttleRepo: _shuttleRepository,
         rawStations: stations,

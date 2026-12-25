@@ -33,7 +33,11 @@ export 'package:hsro/features/ai/tools/ai_tool_common.dart'
         logicalShuttleStationName,
         normalizeSubwayStationName;
 export 'package:hsro/features/ai/tools/pre_clarification.dart'
-    show buildHsroTurnPrompt, tryBuildPreClarification;
+    show
+        buildDefaultSubwayStationHint,
+        buildHsroTurnPrompt,
+        buildNearbyOriginOffer,
+        tryBuildPreClarification;
 export 'package:hsro/features/ai/tools/shuttle_tool.dart'
     show queryShuttleJourney;
 export 'package:hsro/features/ai/tools/tool_fallback_runner.dart'
@@ -103,8 +107,10 @@ List<LocalAiTool> buildHsroAiTools({
     ),
     buildWeatherTool(
       weatherRepo: weatherRepo,
+      nowFn: nowFn,
       runTraced: runTraced,
       onCard: onCard,
+      currentUserMessageProvider: currentUserMessageProvider,
     ),
     buildNoticesTool(
       noticeRepo: noticeRepo,

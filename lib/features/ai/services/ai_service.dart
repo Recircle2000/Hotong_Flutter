@@ -5,14 +5,68 @@ import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/tools/ai_tools.dart';
 
+/// 답변을 만드는 AI의 위치.
+enum AiEngine { cloud, onDevice }
+
 /// 호통 온디바이스 AI 엔진 추상화.
 /// 테스트에서는 가짜 구현을 넣어 지원/미지원 기기를 검증한다.
 abstract class HsroAiClient {
+  /// 서버 API(Gemini) 기반 엔진으로 동작 중인지 여부.
+  bool get isServerBacked => false;
+
+  /// 서버 한도 소진·오류 시 기기 내 온디바이스 AI로 폴백 가능한지 여부.
+  bool get supportsOnDeviceFallback => !isServerBacked;
+
+  /// 사용자가 클라우드/온디바이스를 직접 고를 수 있는 클라이언트인지 여부.
+  bool get supportsEngineChoice => false;
+
+  /// 지금 클라우드 AI를 쓸 수 있는지 여부. 온디바이스를 고른 동안에도 실제 연결 상태를 알려준다.
+  bool get isCloudAvailable => isServerBacked;
+
+  /// 사용자가 고른 AI를 적용한다. 고른 AI를 쓸 수 없으면 남은 쪽을 사용한다.
+  void setPreferredEngine(AiEngine engine) {}
+
+  /// 채팅 화면 상단 부제목 문구.
+  String get engineSubtitle => '온디바이스';
+
   /// 디버그용 시스템 프롬프트 원문.
   String get systemInstructions => '';
 
+  /// 현재 활성 세션에 실제 주입된 시스템 프롬프트(대화 요약 포함).
+  String get activeSystemInstructions => systemInstructions;
+
+  /// 현재 활성 세션에 등록된 도구 스키마 요약(디버그용).
+  String get toolsSchemaSummary => '';
+
   /// 모델에 실제로 전달되는 턴 프롬프트를 생성한다.
   String formatTurnPrompt(String userMessage) => userMessage;
+
+  /// 서버 기반 클라이언트가 직전 대화 히스토리(텍스트만)와 직전 카드 요약을 전송할 수 있도록 동기화한다.
+  void syncConversationHistory(
+    List<({String role, String text})> history, {
+    String? recentContext,
+  }) {}
+
+  /// 서버 응답에서 받은 실측 토큰 사용량이 있으면 꺼내 반환한다.
+  AiTokenUsage? consumeLastTurnUsage() => null;
+
+  /// 서버가 스트리밍을 마친 뒤 검증에서 답변을 고쳤다면, 고친 전체 본문을 꺼내 반환한다.
+  String? consumeCorrectedText() => null;
+
+  /// 서버 AI의 가장 최근 기기당 일일 호출 한도 현황 (온디바이스 전용이면 null).
+  AiDailyQuota? get latestQuota => null;
+
+  /// 서버에서 현재 기기의 오늘 남은 호출 한도를 조회한다 (온디바이스 전용이면 null).
+  Future<AiDailyQuota?> fetchDailyQuota() async => null;
+
+  /// 텍스트의 토큰 수를 계산한다. 네이티브 토크나이저 미지원 시 추정치를 반환한다.
+  Future<({int count, bool isExact})> countTokens(String text) async {
+    if (text.isEmpty) return (count: 0, isExact: false);
+    return (count: (text.length / 4).ceil(), isExact: false);
+  }
+
+  /// 모델 컨텍스트 윈도우 한도(토큰 수)를 반환한다. 알 수 없으면 null.
+  Future<int?> getTokenLimit() async => null;
 
   /// OS 내장 AI 모델과 네이티브 Tool Calling을 모두 지원하는지 확인한다.
   Future<bool> isAvailable();
@@ -116,6 +170,9 @@ class BuiltInHsroAiClient extends HsroAiClient {
   AiSuggestionsCallback? _onSuggestions;
   AiClarificationCallback? _onClarification;
   String? _currentUserMessage;
+  String? _activeSystemInstructions;
+  String _toolsSchemaSummary = '';
+  bool _supportsTokenCount = false;
 
   void _emitStep(AiThoughtStep step) => _onStep?.call(step);
   void _emitCard(AiInfoCard card) => _onCard?.call(card);
@@ -126,6 +183,56 @@ class BuiltInHsroAiClient extends HsroAiClient {
 
   @override
   String get systemInstructions => _hsroSystemInstructions.trim();
+
+  @override
+  String get activeSystemInstructions =>
+      (_activeSystemInstructions ?? _hsroSystemInstructions).trim();
+
+  @override
+  String get toolsSchemaSummary => _toolsSchemaSummary;
+
+  @override
+  Future<({int count, bool isExact})> countTokens(String text) async {
+    if (text.isEmpty) return (count: 0, isExact: _supportsTokenCount);
+    final session = _session;
+    if (session == null || session.isClosed) {
+      return (count: (text.length / 4).ceil(), isExact: false);
+    }
+    try {
+      final count = await session.sizeInTokens(text);
+      return (count: count, isExact: _supportsTokenCount);
+    } catch (_) {
+      return (count: (text.length / 4).ceil(), isExact: false);
+    }
+  }
+
+  @override
+  Future<int?> getTokenLimit() async {
+    final session = _session;
+    if (session == null || session.isClosed) return null;
+    try {
+      return await session.tokenLimit();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _formatToolsSchema(List<LocalAiTool> tools) {
+    if (tools.isEmpty) return '';
+    return tools
+        .map((tool) {
+          final params = tool.parameters
+              .map((p) {
+                final opt = p.optional ? '?' : '';
+                return '  - ${p.name}$opt (${p.type.name}): ${p.description}';
+              })
+              .join('\n');
+          return params.isEmpty
+              ? '${tool.name}: ${tool.description}'
+              : '${tool.name}: ${tool.description}\n$params';
+        })
+        .join('\n\n');
+  }
 
   @override
   String formatTurnPrompt(String userMessage) {
@@ -142,6 +249,7 @@ class BuiltInHsroAiClient extends HsroAiClient {
       }
       // Tool Calling을 지원하지 않는 기기에서는 호통 AI를 노출하지 않는다.
       final caps = await LocalAi.capabilities();
+      _supportsTokenCount = caps.supportsTokenCount;
       return caps.supportsToolCalling;
     } catch (_) {
       return false;
@@ -174,17 +282,20 @@ class BuiltInHsroAiClient extends HsroAiClient {
     final instructions = carriedSummary == null || carriedSummary.trim().isEmpty
         ? _hsroSystemInstructions
         : '$_hsroSystemInstructions\n[최근 대화 요약]\n${carriedSummary.trim()}';
+    final tools = _toolsBuilder(
+      onStep: _emitStep,
+      onCard: _emitCard,
+      onSuggestions: _emitSuggestions,
+      onClarification: _emitClarification,
+      currentUserMessageProvider: () => _currentUserMessage,
+    );
+    _activeSystemInstructions = instructions;
+    _toolsSchemaSummary = _formatToolsSchema(tools);
     final session = await _model!.openSession(
       temperature: 0.0,
       maxOutputTokens: 400,
       systemInstruction: instructions,
-      tools: _toolsBuilder(
-        onStep: _emitStep,
-        onCard: _emitCard,
-        onSuggestions: _emitSuggestions,
-        onClarification: _emitClarification,
-        currentUserMessageProvider: () => _currentUserMessage,
-      ),
+      tools: tools,
     );
     _session = session;
 

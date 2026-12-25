@@ -46,6 +46,19 @@ List<AiToolDomain> detectAiToolDomains(String rawText) {
 
   final lower = trimmed.toLowerCase();
 
+  final asksAcademicGuide = RegExp(r'개강|종강|학사\s*일정').hasMatch(lower);
+  final asksGuideOrLocation = RegExp(
+    r'얼마|요금|가격|무료|유료|결제|교통카드|탑승\s*조건|어떻게\s*타|탑승\s*방법|'
+    r'정류장|정거장|타는\s*곳|승차|탑승\s*위치|어디서\s*타|어디에\s*서|'
+    r'분실물|문의처|연락처|통학버스',
+  ).hasMatch(lower);
+  final asksTimeOrLive = RegExp(
+    r'시간표|언제|몇\s*시|첫차|막차|다음|실시간|어디야|어디\s*쯤|오고\s*있|몇\s*정거장',
+  ).hasMatch(lower);
+  if (asksAcademicGuide || (asksGuideOrLocation && !asksTimeOrLive)) {
+    return const [];
+  }
+
   final asksNotices = RegExp(r'공지|안내문|새\s*소식').hasMatch(lower);
   final asksWeather =
       RegExp(
@@ -351,6 +364,7 @@ Map<String, dynamic> inferNoticesFallbackArgs(String userMessage) {
 Future<({String text, bool succeeded})> executeDirectToolFallback({
   required String userMessage,
   required List<AiToolDomain> domains,
+  Map<String, dynamic> knownArgs = const {},
   ShuttleRepository? shuttleRepository,
   SubwayRepository? subwayRepository,
   WeatherRepository? weatherRepository,
@@ -400,7 +414,7 @@ Future<({String text, bool succeeded})> executeDirectToolFallback({
   var anySucceeded = false;
 
   for (final domain in domains) {
-    final (toolName, args) = switch (domain) {
+    final (toolName, inferredArgs) = switch (domain) {
       AiToolDomain.shuttle => (
         'get_shuttle',
         inferShuttleFallbackArgs(userMessage),
@@ -422,6 +436,8 @@ Future<({String text, bool succeeded})> executeDirectToolFallback({
         inferNoticesFallbackArgs(userMessage),
       ),
     };
+
+    final args = knownArgs.isEmpty ? inferredArgs : knownArgs;
 
     final tool = toolByName[toolName];
     if (tool == null) continue;

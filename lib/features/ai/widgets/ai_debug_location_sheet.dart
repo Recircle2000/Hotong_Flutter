@@ -91,7 +91,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
         ),
         decoration: BoxDecoration(
           color: theme.scaffoldBackgroundColor,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
         ),
         child: SafeArea(
           top: false,
@@ -103,7 +103,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                 child: Container(
                   width: 36,
                   height: 4,
-                  margin: const EdgeInsets.only(top: 10, bottom: 8),
+                  margin: const EdgeInsets.only(top: 12, bottom: 8),
                   decoration: BoxDecoration(
                     color: hairline,
                     borderRadius: BorderRadius.circular(2),
@@ -111,7 +111,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 14, 10),
+                padding: const EdgeInsets.fromLTRB(20, 4, 16, 12),
                 child: Row(
                   children: [
                     Expanded(
@@ -132,7 +132,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                                 ? '현재 적용: 실제 GPS · Debug 빌드 전용'
                                 : '현재 적용: $activeLabel (가상 위치)',
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 13,
                               color: activeLabel == null
                                   ? mutedColor
                                   : const Color(0xFF2563EB),
@@ -144,7 +144,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                     ),
                     IconButton(
                       tooltip: '닫기',
-                      icon: Icon(Icons.close, size: 20, color: mutedColor),
+                      icon: Icon(PhosphorIconsRegular.x, size: 20, color: mutedColor),
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
@@ -163,17 +163,17 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                               : activeLabel == preset.label;
                           return Material(
                             color: cardColor,
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(12),
                             child: InkWell(
-                              borderRadius: BorderRadius.circular(14),
+                              borderRadius: BorderRadius.circular(12),
                               onTap: () => _selectPreset(preset),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
+                                  horizontal: 16,
                                   vertical: 12,
                                 ),
                                 decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(14),
+                                  borderRadius: BorderRadius.circular(12),
                                   border: Border.all(
                                     color: selected
                                         ? const Color(0xFF2563EB)
@@ -201,7 +201,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                                           Text(
                                             preset.label,
                                             style: TextStyle(
-                                              fontSize: 14,
+                                              fontSize: 15,
                                               fontWeight: FontWeight.w600,
                                               color: titleColor,
                                             ),
@@ -210,7 +210,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                                           Text(
                                             preset.subtitle,
                                             style: TextStyle(
-                                              fontSize: 12,
+                                              fontSize: 13,
                                               color: mutedColor,
                                             ),
                                           ),
@@ -219,7 +219,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                                     ),
                                     if (selected)
                                       const Icon(
-                                        Icons.check_circle,
+                                        PhosphorIconsFill.checkCircle,
                                         size: 18,
                                         color: Color(0xFF2563EB),
                                       ),
@@ -259,7 +259,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                         ),
                         const SizedBox(width: 8),
                         SizedBox(
-                          height: 46,
+                          height: 48,
                           child: ElevatedButton(
                             onPressed: _applyCustomCoords,
                             style: ElevatedButton.styleFrom(
@@ -276,7 +276,7 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                             child: const Text(
                               '적용',
                               style: TextStyle(
-                                fontSize: 13.5,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -285,11 +285,11 @@ class _AiDebugLocationSheetState extends State<AiDebugLocationSheet> {
                       ],
                     ),
                     if (_errorText != null) ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       Text(
                         _errorText!,
                         style: const TextStyle(
-                          fontSize: 12,
+                          fontSize: 13,
                           color: Color(0xFFB42318),
                         ),
                       ),
@@ -331,17 +331,17 @@ class _CoordField extends StatelessWidget {
           signed: true,
         ),
         style: TextStyle(
-          fontSize: 13.5,
+          fontSize: 13,
           color: titleColor,
           fontFeatures: tabularFigures,
         ),
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: TextStyle(fontSize: 11.5, color: mutedColor),
+          labelStyle: TextStyle(fontSize: 11, color: mutedColor),
           border: InputBorder.none,
           isDense: true,
           contentPadding: const EdgeInsets.symmetric(
-            horizontal: 10,
+            horizontal: 12,
             vertical: 8,
           ),
         ),

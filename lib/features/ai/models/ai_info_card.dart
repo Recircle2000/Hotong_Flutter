@@ -1,4 +1,5 @@
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
+import 'package:hsro/features/notice/models/emergency_notice_model.dart';
 import 'package:hsro/features/notice/models/notice_model.dart';
 import 'package:hsro/features/weather/models/weather_models.dart';
 
@@ -14,6 +15,7 @@ class AiShuttleJourneyItem {
     required this.routeName,
     required this.durationMinutes,
     this.minutesLeft,
+    this.isLastBus = false,
   });
 
   final String departureTime;
@@ -21,6 +23,7 @@ class AiShuttleJourneyItem {
   final String routeName;
   final int durationMinutes;
   final int? minutesLeft;
+  final bool isLastBus;
 }
 
 class AiShuttleJourneyCard extends AiInfoCard {
@@ -183,21 +186,58 @@ class AiSubwayTrainItem {
   final int? minutesLeft;
 }
 
+class AiSubwayRealtimeItem {
+  const AiSubwayRealtimeItem({
+    required this.direction,
+    required this.trainLine,
+    required this.message,
+  });
+
+  final String direction;
+  final String trainLine;
+  final String message;
+}
+
 class AiSubwayCard extends AiInfoCard {
   const AiSubwayCard({
     required this.stationName,
     required this.dayType,
     required this.trainsByDirection,
+    this.afterTime,
+    this.beforeTime,
+    this.realtimeArrivals = const [],
   });
 
   final String stationName;
   final String dayType;
   final Map<String, List<AiSubwayTrainItem>> trainsByDirection;
+  final String? afterTime;
+  final String? beforeTime;
+  final List<AiSubwayRealtimeItem> realtimeArrivals;
+}
+
+class AiWeatherHourlyItem {
+  const AiWeatherHourlyItem({
+    required this.time,
+    this.temperature,
+    this.condition = WeatherCondition.unknown,
+    this.isDay = true,
+    this.rainProbability,
+    this.isTarget = false,
+  });
+
+  final String time;
+  final int? temperature;
+  final WeatherCondition condition;
+  final bool isDay;
+  final int? rainProbability;
+  final bool isTarget;
 }
 
 class AiWeatherCard extends AiInfoCard {
   const AiWeatherCard({
     required this.campus,
+    this.targetLabel,
     required this.temperature,
     required this.condition,
     required this.isDay,
@@ -207,9 +247,13 @@ class AiWeatherCard extends AiInfoCard {
     this.windSpeed,
     this.rainProbability,
     this.message,
+    this.hourlyItems = const [],
   });
 
   final String campus;
+
+  /// 특정 시각/날짜 예보일 때 상단에 표시하는 기준 라벨 (예: '오늘 16:00 예보', '내일 · 12월 25일(금) 예보').
+  final String? targetLabel;
   final int? temperature;
   final WeatherCondition condition;
   final bool isDay;
@@ -219,14 +263,172 @@ class AiWeatherCard extends AiInfoCard {
   final double? windSpeed;
   final int? rainProbability;
   final String? message;
+  final List<AiWeatherHourlyItem> hourlyItems;
 }
 
 class AiNoticesCard extends AiInfoCard {
   const AiNoticesCard({
     required this.notices,
     this.keyword,
+    this.emergencyNotices = const [],
+    this.pinnedNoticeIds = const {},
   });
 
   final List<Notice> notices;
   final String? keyword;
+  final List<EmergencyNotice> emergencyNotices;
+  final Set<int> pinnedNoticeIds;
+}
+
+class AiShuttleStationItem {
+  const AiShuttleStationItem({
+    required this.id,
+    required this.name,
+    this.description,
+    this.imageUrl,
+  });
+
+  final int id;
+  final String name;
+  final String? description;
+  final String? imageUrl;
+}
+
+class AiShuttleStationsCard extends AiInfoCard {
+  const AiShuttleStationsCard({
+    required this.stations,
+    this.query,
+    this.totalCount,
+  });
+
+  final List<AiShuttleStationItem> stations;
+  final String? query;
+  final int? totalCount;
+}
+
+/// 인라인 카드 마커(`[[card:shuttle]]` 등)로 분할된 답변 세그먼트.
+sealed class AiInlineSegment {
+  const AiInlineSegment();
+}
+
+class AiInlineTextSegment extends AiInlineSegment {
+  const AiInlineTextSegment(this.text);
+
+  final String text;
+}
+
+class AiInlineCardSegment extends AiInlineSegment {
+  const AiInlineCardSegment(this.card);
+
+  final AiInfoCard card;
+}
+
+final RegExp _aiCardMarkerPattern = RegExp(
+  r'\[\[card:([a-z0-9_]+)\]\]',
+  caseSensitive: false,
+);
+
+/// 스트리밍 도중 끝에 걸린 불완전 마커(`[[`, `[[card`, `[[card:shutt` 등)를 숨기기 위한 정규식.
+final RegExp _trailingPartialCardMarkerPattern = RegExp(
+  r'\[\[(?:c(?:a(?:r(?:d(?::[a-z0-9_]*)?)?)?)?)?\]?$',
+  caseSensitive: false,
+);
+
+/// [AiInfoCard]에 대응하는 인라인 마커 슬롯명.
+String aiCardSlotName(AiInfoCard card) {
+  return switch (card) {
+    AiShuttleJourneyCard() || AiShuttleDeparturesCard() => 'shuttle',
+    AiShuttleStationsCard() => 'shuttle_stations',
+    AiCityBusCard() => 'city_bus',
+    AiSubwayCard() => 'subway',
+    AiWeatherCard() => 'weather',
+    AiNoticesCard() => 'notices',
+  };
+}
+
+/// 같은 타입이라도 목적지·캠퍼스·역이 다른 카드는 공존할 수 있도록 논리 식별 키를 생성한다.
+/// 같은 경로를 조건만 바꿔 재조회한 경우에만 기존 카드를 최신 결과로 교체한다.
+String aiCardIdentityKey(AiInfoCard card) {
+  return switch (card) {
+    AiShuttleJourneyCard() =>
+      'shuttle_journey:${card.origin}:${card.destination}:${card.dateLabel}',
+    AiShuttleDeparturesCard() =>
+      'shuttle_departures:${card.campus}:${card.dateLabel}',
+    AiCityBusCard() =>
+      'city_bus:${card.campus}:${card.destinationFilter ?? ''}:${card.isHeadingToCampus}:${card.referenceStopName ?? ''}',
+    AiSubwayCard() => 'subway:${card.stationName}:${card.dayType}',
+    AiWeatherCard() => 'weather:${card.campus}:${card.targetLabel ?? ''}',
+    AiNoticesCard() => 'notices:${card.keyword ?? ''}',
+    AiShuttleStationsCard() => 'shuttle_stations:${card.query ?? 'all'}',
+  };
+}
+
+/// 텍스트에서 완료된 `[[card:...]]` 슬롯별 등장 횟수를 집계한다.
+Map<String, int> countCompletedAiCardSlots(String text) {
+  final counts = <String, int>{};
+  for (final match in _aiCardMarkerPattern.allMatches(text)) {
+    final slot = match.group(1)!.toLowerCase();
+    counts[slot] = (counts[slot] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/// 히스토리 동기화용으로 `[[card:...]]` 마커를 제거한 순수 텍스트를 반환한다.
+String stripAiCardMarkers(String text) {
+  return text
+      .replaceAll(_aiCardMarkerPattern, '')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
+/// 답변 텍스트의 `[[card:...]]` 마커를 실제 [cards]와 매칭해 인라인 세그먼트와
+/// 미배치 후행 카드 목록으로 분리한다.
+({List<AiInlineSegment> segments, List<AiInfoCard> trailingCards})
+parseAiInlineCardSegments(String rawText, List<AiInfoCard> cards) {
+  final sanitized = rawText.replaceFirst(_trailingPartialCardMarkerPattern, '');
+  if (sanitized.isEmpty) {
+    return (segments: const [], trailingCards: cards);
+  }
+
+  final matches = _aiCardMarkerPattern.allMatches(sanitized).toList();
+  if (matches.isEmpty) {
+    final trimmed = sanitized.trim();
+    return (
+      segments: trimmed.isEmpty ? const [] : [AiInlineTextSegment(trimmed)],
+      trailingCards: cards,
+    );
+  }
+
+  final segments = <AiInlineSegment>[];
+  final usedIndices = <int>{};
+  var cursor = 0;
+
+  for (final match in matches) {
+    final before = sanitized.substring(cursor, match.start).trim();
+    if (before.isNotEmpty) {
+      segments.add(AiInlineTextSegment(before));
+    }
+    final slot = match.group(1)!.toLowerCase();
+    for (var i = 0; i < cards.length; i++) {
+      if (usedIndices.contains(i)) continue;
+      if (aiCardSlotName(cards[i]) == slot) {
+        usedIndices.add(i);
+        segments.add(AiInlineCardSegment(cards[i]));
+        break;
+      }
+    }
+    cursor = match.end;
+  }
+
+  final tail = sanitized.substring(cursor).trim();
+  if (tail.isNotEmpty) {
+    segments.add(AiInlineTextSegment(tail));
+  }
+
+  final trailingCards = <AiInfoCard>[
+    for (var i = 0; i < cards.length; i++)
+      if (!usedIndices.contains(i)) cards[i],
+  ];
+
+  return (segments: segments, trailingCards: trailingCards);
 }

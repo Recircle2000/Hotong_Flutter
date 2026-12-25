@@ -2,10 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
+import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
+import 'package:hsro/features/ai/widgets/ai_chat_surface.dart';
 import 'package:hsro/features/city_bus/view/grouped_bus_view.dart';
 import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
+import 'package:hsro/features/notice/view/emergency_notice_detail_view.dart';
 import 'package:hsro/features/notice/view/notice_detail_view.dart';
+import 'package:hsro/features/notice/view/notice_list_view.dart';
+import 'package:hsro/features/notice/viewmodel/notice_viewmodel.dart';
+import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/view/shuttle_route_selection_view.dart';
+import 'package:hsro/features/shuttle/view/shuttle_station_map_view.dart';
+import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
 import 'package:hsro/features/subway/view/subway_view.dart';
 import 'package:hsro/features/weather/view/weather_view.dart';
 import 'package:hsro/features/weather/widgets/animated_weather_icon.dart';
@@ -35,50 +43,302 @@ class AiInfoCardView extends StatelessWidget {
       AiSubwayCard c => _SubwayCardWidget(card: c),
       AiWeatherCard c => _WeatherCardWidget(card: c),
       AiNoticesCard c => _NoticesCardWidget(card: c),
+      AiShuttleStationsCard c => _ShuttleStationsCardWidget(card: c),
     };
   }
 }
+
+bool _isDark(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark;
+
+// 교통수단을 구분하는 색. 다크에서는 어두운 면 위에서도 읽히게 밝힌다.
+Color _shuttleColor(BuildContext context) =>
+    _isDark(context) ? const Color(0xFFF0756A) : const Color(0xFFB83227);
+Color _busColor(BuildContext context) =>
+    _isDark(context) ? const Color(0xFF6BB5FF) : const Color(0xFF1A7FDB);
+Color _subwayColor(BuildContext context) =>
+    _isDark(context) ? const Color(0xFF7FA9FF) : const Color(0xFF0052A4);
 
 class _CardShell extends StatelessWidget {
   const _CardShell({
     required this.child,
     this.onTap,
+    this.bottomPadding = 16,
   });
 
   final Widget child;
   final VoidCallback? onTap;
 
+  /// 자체 여백이 있는 목록 줄로 끝나는 카드는 줄여서 쓴다.
+  final double bottomPadding;
+
   @override
   Widget build(BuildContext context) {
-    final cardColor = UpcomingDepartureColors.card(context);
-    final hairline = UpcomingDepartureColors.hairline(context);
-    final content = Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: hairline),
-      ),
-      child: child,
+    final content = Padding(
+      padding: EdgeInsets.fromLTRB(16, 10, 16, bottomPadding),
+      child: SizedBox(width: double.infinity, child: child),
     );
-
-    if (onTap == null) return content;
-
     return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: () {
-          HapticFeedback.lightImpact();
-          onTap!();
-        },
-        child: content,
+      color: AiChatSurface.card(context),
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(AiChatSurface.radius),
+      child: onTap == null
+          ? content
+          : InkWell(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                onTap!();
+              },
+              child: content,
+            ),
+    );
+  }
+}
+
+/// 모든 카드의 첫 줄. 무엇에 대한 카드인지와 오른쪽 동작을 같은 자리에 둔다.
+class _CardHeader extends StatelessWidget {
+  const _CardHeader({
+    required this.icon,
+    required this.color,
+    required this.label,
+    this.trailing = const _Caret(),
+  });
+
+  final IconData icon;
+  final Color color;
+  final String label;
+  final Widget trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 32),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: UpcomingDepartureColors.secondary(context),
+                fontFeatures: tabularFigures,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          trailing,
+        ],
       ),
     );
   }
 }
+
+class _Caret extends StatelessWidget {
+  const _Caret({this.label});
+
+  /// 화살표 앞에 붙는 짧은 안내 (예: 지도 보기).
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = UpcomingDepartureColors.muted(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (label != null) ...[
+          Text(label!, style: TextStyle(fontSize: 13, color: color)),
+          const SizedBox(width: 2),
+        ],
+        Icon(PhosphorIconsRegular.caretRight, size: 16, color: color),
+      ],
+    );
+  }
+}
+
+class _CardTitle extends StatelessWidget {
+  const _CardTitle(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: TextStyle(
+      fontSize: 17,
+      height: 1.35,
+      fontWeight: FontWeight.w600,
+      color: UpcomingDepartureColors.title(context),
+    ),
+  );
+}
+
+/// 보여줄 편이 없을 때의 안내.
+class _CardMessage extends StatelessWidget {
+  const _CardMessage(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    style: TextStyle(
+      fontSize: 15,
+      height: 1.4,
+      color: UpcomingDepartureColors.secondary(context),
+    ),
+  );
+}
+
+/// 시간표 종류·총 편수처럼 참고로만 보는 마지막 줄.
+class _CardFooter extends StatelessWidget {
+  const _CardFooter(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 14),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 13,
+        height: 1.4,
+        color: UpcomingDepartureColors.muted(context),
+        fontFeatures: tabularFigures,
+      ),
+    ),
+  );
+}
+
+/// 교통 카드가 함께 쓰는 한 줄. 시각(또는 노선) · 설명 · 남은 시간의 자리를 맞춘다.
+class _TransitRow extends StatelessWidget {
+  const _TransitRow({
+    required this.lead,
+    this.leadColor,
+    this.route,
+    this.routeColor,
+    this.label,
+    this.badge,
+    this.trailing,
+    this.trailingColor,
+  });
+
+  /// 왼쪽 고정폭 칸. [leadColor]가 있으면 시각 대신 노선명으로 본다.
+  final String lead;
+  final Color? leadColor;
+  final String? route;
+  final Color? routeColor;
+  final String? label;
+  final _MiniBadge? badge;
+  final String? trailing;
+
+  /// 값이 있으면 오른쪽 글을 강조한다. 바로 다음 편·곧 도착할 버스에 쓴다.
+  final Color? trailingColor;
+
+  /// 글씨 크기를 감안한 폭이 이보다 좁으면 오른쪽 글을 아랫줄로 내린다.
+  static const _stackBelowWidth = 250.0;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final scaler = MediaQuery.textScalerOf(context);
+      final stacked = constraints.maxWidth < scaler.scale(_stackBelowWidth);
+      final trailingText = trailing == null
+          ? null
+          : Text(
+              trailing!,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: trailingColor == null
+                    ? FontWeight.w400
+                    : FontWeight.w600,
+                color: trailingColor ?? UpcomingDepartureColors.muted(context),
+                fontFeatures: tabularFigures,
+              ),
+            );
+      final description = _buildDescription(context);
+
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          SizedBox(
+            width: scaler.scale(70),
+            child: Text(
+              lead,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: leadColor == null ? 21 : 17,
+                height: 1.25,
+                fontWeight: FontWeight.w600,
+                color: leadColor ?? UpcomingDepartureColors.title(context),
+                fontFeatures: tabularFigures,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: stacked && trailingText != null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [description, trailingText],
+                  )
+                : description,
+          ),
+          if (!stacked && trailingText != null) ...[
+            const SizedBox(width: 8),
+            trailingText,
+          ],
+        ],
+      );
+    },
+  );
+
+  Widget _buildDescription(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.baseline,
+    textBaseline: TextBaseline.alphabetic,
+    children: [
+      if (route != null) ...[
+        Text(
+          route!,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: routeColor,
+          ),
+        ),
+        const SizedBox(width: 6),
+      ],
+      if (label != null)
+        Flexible(
+          child: Text(
+            label!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              color: UpcomingDepartureColors.secondary(context),
+              fontFeatures: tabularFigures,
+            ),
+          ),
+        ),
+      if (badge != null) ...[
+        if (label != null) const SizedBox(width: 6),
+        // 작은 글씨라 기준선만 맞추면 처져 보여 살짝 올린다.
+        Transform.translate(offset: const Offset(0, -1), child: badge),
+      ],
+    ],
+  );
+}
+
+String? _leftLabel(int? minutes) =>
+    minutes == null ? null : '${formatMinutesLeft(minutes)} 뒤';
 
 class _ShuttleJourneyCardWidget extends StatefulWidget {
   const _ShuttleJourneyCardWidget({
@@ -108,177 +368,149 @@ class _ShuttleJourneyCardWidgetState extends State<_ShuttleJourneyCardWidget> {
     }
   }
 
+  _MiniBadge? _badgeFor(int index) {
+    final card = widget.card;
+    if (card.journeys[index].isLastBus) {
+      return const _MiniBadge(label: '막차', isAlert: true);
+    }
+    if (index != 0) return null;
+    if (card.intent == ShuttleQueryIntent.first) {
+      return const _MiniBadge(label: '첫차');
+    }
+    if (card.intent == ShuttleQueryIntent.arriveBy &&
+        card.journeys.length > 1) {
+      return const _MiniBadge(label: '추천');
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final card = widget.card;
-    final titleColor = UpcomingDepartureColors.title(context);
-    final secondaryColor = UpcomingDepartureColors.secondary(context);
-    final mutedColor = UpcomingDepartureColors.muted(context);
-
+    final journeys = card.journeys.take(4).toList();
+    final hasExtraMatches =
+        card.matchingCount != null && card.matchingCount! > journeys.length;
     final footerParts = <String>[
-      if (card.scheduleType.isNotEmpty) '${card.scheduleType} 시간표',
-      '총 ${card.totalCount}편',
-      if (card.afterTime != null && card.afterTime!.isNotEmpty)
-        '${card.afterTime} 이후',
+      if (card.totalCount == 0) ...[
+        // 운행이 없는 날에는 '시간표 · 총 0편' 대신 운행 구분만 적는다.
+        if (card.scheduleType.isNotEmpty) card.scheduleType,
+      ] else ...[
+        if (card.scheduleType.isNotEmpty) '${card.scheduleType} 시간표',
+        if (card.afterTime != null && card.afterTime!.isNotEmpty)
+          hasExtraMatches
+              ? '${card.afterTime} 이후 ${card.matchingCount}편'
+              : '${card.afterTime} 이후'
+        else if (hasExtraMatches && card.matchingCount! < card.totalCount)
+          '남은 ${card.matchingCount}편',
+        '총 ${card.totalCount}편',
+      ],
       if (card.arriveBy != null && card.arriveBy!.isNotEmpty)
         '${card.arriveBy} 이전 도착',
+      if (card.lastDeparture != null && card.lastDeparture!.isNotEmpty)
+        '막차 ${card.lastDeparture}',
     ];
+    final secondaryColor = UpcomingDepartureColors.secondary(context);
+    final swapDuration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 280);
 
     return _CardShell(
       onTap: () => Get.to(() => const ShuttleRouteSelectionView()),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Icon(
-                PhosphorIconsRegular.van,
-                size: 18,
-                color: Color(0xFFB83227),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '셔틀 · ${card.dateLabel}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: secondaryColor,
+          _CardHeader(
+            icon: PhosphorIconsRegular.van,
+            color: _shuttleColor(context),
+            label: '셔틀 · ${card.dateLabel}',
+            trailing: Tooltip(
+              message: '출발·도착 바꾸기',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _handleReverse,
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AiChatSurface.inset(context),
+                    shape: BoxShape.circle,
                   ),
-                ),
-              ),
-              Tooltip(
-                message: '출발·도착 바꾸기',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _handleReverse,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: _isReversing
-                        ? SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.8,
-                              color: secondaryColor,
-                            ),
-                          )
-                        : Icon(
-                            PhosphorIconsRegular.arrowsLeftRight,
-                            size: 18,
+                  child: _isReversing
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
                             color: secondaryColor,
                           ),
-                  ),
+                        )
+                      : Icon(
+                          PhosphorIconsRegular.arrowsLeftRight,
+                          size: 16,
+                          color: secondaryColor,
+                        ),
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '${card.origin} → ${card.destination}',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: titleColor,
             ),
           ),
-          const SizedBox(height: 14),
-          if (card.journeys.isEmpty)
-            Text(
-              card.lastDeparture == null
-                  ? '직통 운행 편이 없어요'
-                  : (card.arriveBy != null
-                        ? '${card.arriveBy} 이전에 도착하는 편이 없어요'
-                        : '조건에 맞는 편이 없어요 (막차 ${card.lastDeparture})'),
-              style: TextStyle(fontSize: 14, color: secondaryColor),
-            )
-          else
-            for (var i = 0; i < card.journeys.take(4).length; i++) ...[
-              if (i > 0) const SizedBox(height: 10),
-              _ShuttleJourneyRow(item: card.journeys[i]),
-            ],
-          if (footerParts.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Text(
-              footerParts.join(' · '),
-              style: TextStyle(
-                fontSize: 12,
-                color: mutedColor,
-                fontFeatures: tabularFigures,
+          const SizedBox(height: 4),
+          // 카드 틀은 그대로 두고 노선과 시간만 겹쳐 바꾸며, 높이도 이어서 변한다.
+          AnimatedSize(
+            duration: swapDuration,
+            curve: Curves.easeInOutCubic,
+            alignment: Alignment.topCenter,
+            child: AnimatedSwitcher(
+              duration: swapDuration,
+              switchInCurve: const Interval(0.35, 1, curve: Curves.easeOut),
+              switchOutCurve: const Interval(0.5, 1, curve: Curves.easeIn),
+              layoutBuilder: (currentChild, previousChildren) => Stack(
+                children: [
+                  for (final previous in previousChildren)
+                    Positioned(top: 0, left: 0, right: 0, child: previous),
+                  if (currentChild != null) currentChild,
+                ],
+              ),
+              child: SizedBox(
+                key: ValueKey('${card.origin}>${card.destination}'),
+                width: double.infinity,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _CardTitle('${card.origin} → ${card.destination}'),
+                    const SizedBox(height: 12),
+                    if (journeys.isEmpty)
+                      _CardMessage(
+                        card.lastDeparture == null
+                            ? '직통 운행 편이 없어요'
+                            : (card.arriveBy != null
+                                  ? '${card.arriveBy} 이전에 도착하는 편이 없어요'
+                                  : '조건에 맞는 편이 없어요 (막차 ${card.lastDeparture})'),
+                      )
+                    else
+                      for (final (i, item) in journeys.indexed) ...[
+                        if (i > 0) const SizedBox(height: 10),
+                        _TransitRow(
+                          lead: item.departureTime,
+                          label: '${item.arrivalTime} 도착',
+                          badge: _badgeFor(i),
+                          trailing:
+                              _leftLabel(item.minutesLeft) ??
+                              '약 ${item.durationMinutes}분',
+                          trailingColor: i == 0 && item.minutesLeft != null
+                              ? UpcomingDepartureColors.title(context)
+                              : null,
+                        ),
+                      ],
+                    if (footerParts.isNotEmpty)
+                      _CardFooter(footerParts.join(' · ')),
+                  ],
+                ),
               ),
             ),
-          ],
+          ),
         ],
       ),
-    );
-  }
-}
-
-class _ShuttleJourneyRow extends StatelessWidget {
-  const _ShuttleJourneyRow({required this.item});
-
-  final AiShuttleJourneyItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    final titleColor = UpcomingDepartureColors.title(context);
-    final secondaryColor = UpcomingDepartureColors.secondary(context);
-    final mutedColor = UpcomingDepartureColors.muted(context);
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        SizedBox(
-          width: 66,
-          child: Text(
-            item.departureTime,
-            style: TextStyle(
-              fontSize: 21,
-              fontWeight: FontWeight.w600,
-              color: titleColor,
-              fontFeatures: tabularFigures,
-            ),
-          ),
-        ),
-        Text(
-          '${item.arrivalTime} 도착',
-          style: TextStyle(
-            fontSize: 14,
-            color: secondaryColor,
-            fontFeatures: tabularFigures,
-          ),
-        ),
-        const SizedBox(width: 10),
-        if (item.minutesLeft != null)
-          Expanded(
-            child: Text(
-              '${formatMinutesLeft(item.minutesLeft!)} 뒤',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14,
-                color: mutedColor,
-                fontFeatures: tabularFigures,
-              ),
-            ),
-          )
-        else
-          Expanded(
-            child: Text(
-              '약 ${item.durationMinutes}분',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14,
-                color: mutedColor,
-                fontFeatures: tabularFigures,
-              ),
-            ),
-          ),
-      ],
     );
   }
 }
@@ -290,13 +522,14 @@ class _ShuttleDeparturesCardWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final titleColor = UpcomingDepartureColors.title(context);
-    final secondaryColor = UpcomingDepartureColors.secondary(context);
-    final mutedColor = UpcomingDepartureColors.muted(context);
-
+    final hasAfterTime = card.afterTime != null && card.afterTime!.isNotEmpty;
     final footerParts = <String>[
-      if (card.scheduleType.isNotEmpty) '${card.scheduleType} 시간표',
-      '총 ${card.totalCount}편',
+      if (card.totalCount == 0) ...[
+        if (card.scheduleType.isNotEmpty) card.scheduleType,
+      ] else ...[
+        if (card.scheduleType.isNotEmpty) '${card.scheduleType} 시간표',
+        '총 ${card.totalCount}편',
+      ],
       if (card.lastDeparture != null) '막차 ${card.lastDeparture}',
     ];
 
@@ -305,102 +538,38 @@ class _ShuttleDeparturesCardWidget extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Icon(
-                PhosphorIconsRegular.van,
-                size: 18,
-                color: Color(0xFFB83227),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '셔틀 · ${card.dateLabel}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: secondaryColor,
-                  ),
-                ),
-              ),
-              Icon(Icons.chevron_right, size: 18, color: mutedColor),
-            ],
+          _CardHeader(
+            icon: PhosphorIconsRegular.van,
+            color: _shuttleColor(context),
+            label: '셔틀 · ${card.dateLabel}',
           ),
-          const SizedBox(height: 10),
-          Text(
-            '${card.campus}캠퍼스 출발${card.afterTime != null && card.afterTime!.isNotEmpty ? ' · ${card.afterTime} 이후' : ''}',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: titleColor,
-            ),
+          const SizedBox(height: 4),
+          _CardTitle(
+            '${card.campus}캠퍼스 출발${hasAfterTime ? ' · ${card.afterTime} 이후' : ''}',
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           if (card.departures.isEmpty)
-            Text(
+            _CardMessage(
               card.lastDeparture == null
                   ? '운행 예정인 셔틀이 없어요'
                   : '해당 시간에 출발하는 셔틀이 없어요 (막차 ${card.lastDeparture})',
-              style: TextStyle(fontSize: 14, color: secondaryColor),
             )
           else
-            for (var i = 0; i < card.departures.take(4).length; i++) ...[
+            for (final (i, item) in card.departures.take(4).indexed) ...[
               if (i > 0) const SizedBox(height: 10),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  SizedBox(
-                    width: 66,
-                    child: Text(
-                      card.departures[i].departureTime,
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.w600,
-                        color: titleColor,
-                        fontFeatures: tabularFigures,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      card.departures[i].routeName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 14, color: secondaryColor),
-                    ),
-                  ),
-                  if (card.departures[i].minutesLeft != null) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      '${formatMinutesLeft(card.departures[i].minutesLeft!)} 뒤',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: mutedColor,
-                        fontFeatures: tabularFigures,
-                      ),
-                    ),
-                  ],
-                  if (card.departures[i].isLastBus) ...[
-                    const SizedBox(width: 6),
-                    const _MiniBadge(label: '막차', isAlert: true),
-                  ],
-                ],
+              _TransitRow(
+                lead: item.departureTime,
+                label: item.routeName,
+                badge: item.isLastBus
+                    ? const _MiniBadge(label: '막차', isAlert: true)
+                    : null,
+                trailing: _leftLabel(item.minutesLeft),
+                trailingColor: i == 0
+                    ? UpcomingDepartureColors.title(context)
+                    : null,
               ),
             ],
-          if (footerParts.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Text(
-              footerParts.join(' · '),
-              style: TextStyle(
-                fontSize: 12,
-                color: mutedColor,
-                fontFeatures: tabularFigures,
-              ),
-            ),
-          ],
+          if (footerParts.isNotEmpty) _CardFooter(footerParts.join(' · ')),
         ],
       ),
     );
@@ -412,22 +581,22 @@ class _CityBusCardWidget extends StatelessWidget {
 
   final AiCityBusCard card;
 
+  bool get _hasReferenceStop =>
+      card.referenceStopName != null && card.referenceStopName!.isNotEmpty;
+
+  bool get _hasDestinationFilter =>
+      card.destinationFilter != null && card.destinationFilter!.isNotEmpty;
+
   @override
   Widget build(BuildContext context) {
-    final titleColor = UpcomingDepartureColors.title(context);
-    final secondaryColor = UpcomingDepartureColors.secondary(context);
-    final mutedColor = UpcomingDepartureColors.muted(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final busBlue = isDark ? const Color(0xFF6BB5FF) : const Color(0xFF1A7FDB);
-
     final headerSubtitle = card.locationMode
-        ? (card.referenceStopName != null && card.referenceStopName!.isNotEmpty
+        ? (_hasReferenceStop
               ? '시내버스 실시간 · ${card.referenceStopName} 기준'
               : '시내버스 실시간 위치')
         : '시내버스 · ${card.departureOrigin}';
     final titleText = card.isHeadingToCampus
         ? '${card.departureOrigin} → ${card.campus}캠퍼스'
-        : (card.destinationFilter != null && card.destinationFilter!.isNotEmpty
+        : (_hasDestinationFilter
               ? '${card.campus}캠퍼스 → ${card.destinationFilter}'
               : '${card.campus}캠퍼스 시내버스');
 
@@ -436,232 +605,141 @@ class _CityBusCardWidget extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(PhosphorIconsRegular.bus, size: 18, color: busBlue),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  headerSubtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: secondaryColor,
-                  ),
-                ),
-              ),
-              Icon(Icons.chevron_right, size: 18, color: mutedColor),
-            ],
+          _CardHeader(
+            icon: PhosphorIconsRegular.bus,
+            color: _busColor(context),
+            label: headerSubtitle,
           ),
-          const SizedBox(height: 10),
-          Text(
-            titleText,
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: titleColor,
-            ),
-          ),
-          const SizedBox(height: 14),
-          if (card.locationMode) ...[
-            if (card.livePositions.isEmpty)
-              Text(
-                card.referenceStopName != null &&
-                        card.referenceStopName!.isNotEmpty
-                    ? '현재 ${card.referenceStopName} 정류장으로 접근 중인 버스가 없어요'
-                    : '현재 접근 중인 실시간 버스가 없어요',
-                style: TextStyle(fontSize: 14, color: secondaryColor),
-              )
-            else
-              for (var i = 0; i < card.livePositions.take(4).length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                _CityBusLiveRow(
-                  item: card.livePositions[i],
-                  busBlue: busBlue,
-                ),
-              ],
-            if (card.departures.isNotEmpty &&
-                card.departures.first.isTerminusDeparture) ...[
-              const SizedBox(height: 12),
-              Text(
-                '기점(${card.departures.first.origin ?? card.departureOrigin}) 다음 출발: '
-                '${card.departures.first.routeName} ${card.departures.first.departureTime}',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: mutedColor,
-                  fontFeatures: tabularFigures,
-                ),
-              ),
-            ],
-            if (card.routeNote != null && card.routeNote!.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                card.routeNote!,
-                style: TextStyle(fontSize: 12, color: mutedColor),
-              ),
-            ],
-          ] else ...[
-            if (card.departures.isEmpty)
-              Text(
-                card.lastDeparture == null
-                    ? '조건에 맞는 시내버스가 없어요'
-                    : '해당 시간에 출발하는 버스가 없어요 (막차 ${card.lastDeparture})',
-                style: TextStyle(fontSize: 14, color: secondaryColor),
-              )
-            else
-              for (var i = 0; i < card.departures.take(4).length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    SizedBox(
-                      width: 66,
-                      child: Text(
-                        card.departures[i].departureTime,
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w600,
-                          color: titleColor,
-                          fontFeatures: tabularFigures,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      card.departures[i].routeName,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: busBlue,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        card.departures[i].minutesLeft != null
-                            ? '${formatMinutesLeft(card.departures[i].minutesLeft!)} 뒤'
-                            : card.departures[i].destination,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: mutedColor,
-                          fontFeatures: tabularFigures,
-                        ),
-                      ),
-                    ),
-                    if (card.departures[i].isLastBus) ...[
-                      const SizedBox(width: 6),
-                      const _MiniBadge(label: '막차', isAlert: true),
-                    ],
-                  ],
-                ),
-              ],
-            if (card.lastDeparture != null || card.realtimeCount > 0) ...[
-              const SizedBox(height: 14),
-              Text(
-                [
-                  if (card.lastDeparture != null) '막차 ${card.lastDeparture}',
-                  if (card.realtimeCount > 0)
-                    '운행 중 ${card.realtimeCount}대',
-                ].join(' · '),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: mutedColor,
-                  fontFeatures: tabularFigures,
-                ),
-              ),
-            ],
-          ],
+          const SizedBox(height: 4),
+          _CardTitle(titleText),
+          const SizedBox(height: 12),
+          if (card.locationMode)
+            ..._buildLive(context)
+          else
+            ..._buildSchedule(context),
         ],
       ),
     );
   }
+
+  List<Widget> _buildLive(BuildContext context) {
+    final next = card.departures.firstOrNull;
+    return [
+      if (card.livePositions.isEmpty)
+        _CardMessage(
+          _hasReferenceStop
+              ? '현재 ${card.referenceStopName} 정류장으로 접근 중인 버스가 없어요'
+              : '현재 접근 중인 실시간 버스가 없어요',
+        )
+      else
+        for (final (i, item) in card.livePositions.take(4).indexed) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _CityBusLiveRow(
+            item: item,
+            referenceStopName: card.referenceStopName,
+          ),
+        ],
+      if (next != null)
+        _CardFooter(
+          '기점(${next.origin?.isNotEmpty == true ? next.origin : card.departureOrigin}) 다음 출발: '
+          '${next.routeName} ${next.departureTime}'
+          '${next.minutesLeft != null ? ' (${formatMinutesLeft(next.minutesLeft!)} 뒤)' : ''}'
+          '${card.routeNote?.isNotEmpty == true ? '\n${card.routeNote}' : ''}',
+        )
+      else if (card.routeNote?.isNotEmpty == true)
+        _CardFooter(card.routeNote!),
+    ];
+  }
+
+  List<Widget> _buildSchedule(BuildContext context) {
+    final footerParts = <String>[
+      if (card.afterTime != null && card.afterTime!.isNotEmpty)
+        (card.matchingCount != null && card.matchingCount! > 4)
+            ? '${card.afterTime} 이후 ${card.matchingCount}편'
+            : '${card.afterTime} 이후',
+      if (card.lastDeparture != null) '막차 ${card.lastDeparture}',
+      if (card.realtimeCount > 0) '운행 중 ${card.realtimeCount}대',
+    ];
+    return [
+      if (card.departures.isEmpty)
+        _CardMessage(
+          card.lastDeparture == null
+              ? '조건에 맞는 시내버스가 없어요'
+              : '해당 시간에 출발하는 버스가 없어요 (막차 ${card.lastDeparture})',
+        )
+      else
+        for (final (i, item) in card.departures.take(4).indexed) ...[
+          if (i > 0) const SizedBox(height: 10),
+          _TransitRow(
+            lead: item.departureTime,
+            route: item.routeName,
+            routeColor: _busColor(context),
+            // 목적지를 정해 물었으면 제목에 이미 있으니 줄마다 되풀이하지 않는다.
+            label:
+                item.destination.isNotEmpty &&
+                    (!_hasDestinationFilter || item.minutesLeft == null)
+                ? item.destination
+                : null,
+            badge: item.isLastBus
+                ? const _MiniBadge(label: '막차', isAlert: true)
+                : null,
+            trailing: _leftLabel(item.minutesLeft),
+            trailingColor: i == 0
+                ? UpcomingDepartureColors.title(context)
+                : null,
+          ),
+        ],
+      if (footerParts.isNotEmpty) _CardFooter(footerParts.join(' · ')),
+    ];
+  }
 }
 
 class _CityBusLiveRow extends StatelessWidget {
-  const _CityBusLiveRow({
-    required this.item,
-    required this.busBlue,
-  });
+  const _CityBusLiveRow({required this.item, this.referenceStopName});
 
   final AiCityBusLiveItem item;
-  final Color busBlue;
+  final String? referenceStopName;
 
   @override
   Widget build(BuildContext context) {
-    final titleColor = UpcomingDepartureColors.title(context);
-    final secondaryColor = UpcomingDepartureColors.secondary(context);
-    final mutedColor = UpcomingDepartureColors.muted(context);
+    final busColor = _busColor(context);
+    final target = item.targetStopName;
+    final hasTarget = target != null && target.isNotEmpty;
+    final stops = item.stopsUntilTarget;
+    // 머리글의 기준 정류장과 같으면 '○○ 접근 중'을 줄마다 되풀이하지 않는다.
+    final note = hasTarget
+        ? (target == referenceStopName && stops != null ? '' : '$target 접근 중')
+        : item.statusLabel;
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          constraints: const BoxConstraints(minWidth: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: busBlue.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            item.routeName,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: busBlue,
-              fontFeatures: tabularFigures,
+        _TransitRow(
+          lead: item.routeName,
+          leadColor: busColor,
+          label: item.currentStation,
+          trailing: stops == null
+              ? null
+              : (stops == 0 ? '곧 도착' : '$stops정거장 전'),
+          trailingColor: stops != null && stops <= 2 ? busColor : null,
+        ),
+        if (note.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(
+              left: MediaQuery.textScalerOf(context).scale(70) + 4,
+              top: 2,
+            ),
+            child: Text(
+              note,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                color: UpcomingDepartureColors.muted(context),
+                fontFeatures: tabularFigures,
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                item.currentStation,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: titleColor,
-                ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                item.targetStopName != null && item.targetStopName!.isNotEmpty
-                    ? '${item.targetStopName} 접근 중'
-                    : item.statusLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: secondaryColor,
-                  fontFeatures: tabularFigures,
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (item.stopsUntilTarget != null) ...[
-          const SizedBox(width: 8),
-          Text(
-            item.stopsUntilTarget == 0
-                ? '곧 도착'
-                : '${item.stopsUntilTarget}정거장 전',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: item.stopsUntilTarget! <= 2 ? busBlue : mutedColor,
-              fontFeatures: tabularFigures,
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -672,98 +750,108 @@ class _SubwayCardWidget extends StatelessWidget {
 
   final AiSubwayCard card;
 
+  String _formatDirectionLabel(String dir) {
+    final trimmed = dir.trim();
+    if (trimmed == '상행') return '상행 · 서울·광운대 방면';
+    if (trimmed == '하행') return '하행 · 신창 방면';
+    return trimmed;
+  }
+
   @override
   Widget build(BuildContext context) {
     final titleColor = UpcomingDepartureColors.title(context);
-    final secondaryColor = UpcomingDepartureColors.secondary(context);
     final mutedColor = UpcomingDepartureColors.muted(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final lineBlue = isDark ? const Color(0xFF6B9EFF) : const Color(0xFF0052A4);
+    final lineColor = _subwayColor(context);
 
-    final nonEmptyDirs = card.trainsByDirection.entries
+    final directions = card.trainsByDirection.entries
         .where((e) => e.value.isNotEmpty)
         .toList();
+    final maxPerDir = directions.length == 1 ? 3 : 2;
+    final headerParts = <String>[
+      '1호선 · ${card.dayType}',
+      if (card.afterTime != null && card.afterTime!.isNotEmpty)
+        '${card.afterTime} 이후',
+      if (card.beforeTime != null && card.beforeTime!.isNotEmpty)
+        '${card.beforeTime} 이전',
+    ];
 
     return _CardShell(
       onTap: () => Get.to(() => SubwayView(stationName: card.stationName)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(PhosphorIconsRegular.trainSimple, size: 18, color: lineBlue),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '1호선 · ${card.dayType}',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: secondaryColor,
-                  ),
-                ),
-              ),
-              Icon(Icons.chevron_right, size: 18, color: mutedColor),
-            ],
+          _CardHeader(
+            icon: PhosphorIconsRegular.trainSimple,
+            color: lineColor,
+            label: headerParts.join(' · '),
           ),
-          const SizedBox(height: 10),
-          Text(
-            '${card.stationName}역',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w600,
-              color: titleColor,
-            ),
-          ),
+          const SizedBox(height: 4),
+          _CardTitle('${card.stationName}역'),
           const SizedBox(height: 12),
-          if (nonEmptyDirs.isEmpty)
-            Text(
-              '조건에 맞는 열차가 없어요',
-              style: TextStyle(fontSize: 14, color: secondaryColor),
-            )
+          if (card.realtimeArrivals.isNotEmpty) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: AiChatSurface.inset(context),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                children: [
+                  for (final (i, item)
+                      in card.realtimeArrivals.take(2).indexed) ...[
+                    if (i > 0) const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.trainLine.isNotEmpty
+                                ? item.trainLine
+                                : item.direction,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, color: titleColor),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          item.message,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: lineColor,
+                            fontFeatures: tabularFigures,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+          if (directions.isEmpty)
+            const _CardMessage('조건에 맞는 열차가 없어요')
           else
-            for (var dIdx = 0; dIdx < nonEmptyDirs.length; dIdx++) ...[
-              if (dIdx > 0) const SizedBox(height: 12),
+            for (final (d, direction) in directions.indexed) ...[
+              if (d > 0) const SizedBox(height: 14),
               Text(
-                nonEmptyDirs[dIdx].key,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: mutedColor,
-                ),
+                _formatDirectionLabel(direction.key),
+                style: TextStyle(fontSize: 13, color: mutedColor),
               ),
               const SizedBox(height: 6),
-              for (var i = 0; i < nonEmptyDirs[dIdx].value.take(2).length; i++) ...[
-                if (i > 0) const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    SizedBox(
-                      width: 66,
-                      child: Text(
-                        nonEmptyDirs[dIdx].value[i].departureTime,
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
-                          color: titleColor,
-                          fontFeatures: tabularFigures,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Text(
-                        '${nonEmptyDirs[dIdx].value[i].destination}행',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 14, color: secondaryColor),
-                      ),
-                    ),
-                    if (nonEmptyDirs[dIdx].value[i].isExpress) ...[
-                      const SizedBox(width: 6),
-                      const _MiniBadge(label: '급행', isAlert: true),
-                    ],
-                  ],
+              for (final (i, train)
+                  in direction.value.take(maxPerDir).indexed) ...[
+                if (i > 0) const SizedBox(height: 10),
+                _TransitRow(
+                  lead: train.departureTime,
+                  label: '${train.destination}행',
+                  badge: train.isExpress
+                      ? const _MiniBadge(label: '급행', isAlert: true)
+                      : null,
+                  trailing: _leftLabel(train.minutesLeft),
+                  trailingColor: i == 0 ? titleColor : null,
                 ),
               ],
             ],
@@ -782,88 +870,232 @@ class _WeatherCardWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final titleColor = UpcomingDepartureColors.title(context);
     final secondaryColor = UpcomingDepartureColors.secondary(context);
-    final mutedColor = UpcomingDepartureColors.muted(context);
 
+    final hasRange = card.minTemp != null || card.maxTemp != null;
+    final isRangeHeadline = card.temperature == null && hasRange;
+    final headlineTemp = isRangeHeadline
+        ? '${temperatureText(card.minTemp)} / ${temperatureText(card.maxTemp)}'
+        : temperatureText(card.temperature);
     final meta = <String>[
-      if (card.minTemp != null || card.maxTemp != null)
+      if (!isRangeHeadline && hasRange)
         '최저 ${temperatureText(card.minTemp)} · 최고 ${temperatureText(card.maxTemp)}',
       if (card.rainProbability != null) '강수확률 ${card.rainProbability}%',
       if (card.humidity != null) '습도 ${card.humidity}%',
     ];
+    final description = card.message != null && card.message!.isNotEmpty
+        ? card.message!
+        : meta.join(' · ');
 
     return _CardShell(
       onTap: () => Get.to(() => const WeatherView()),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          AnimatedWeatherIcon(
-            condition: card.condition,
-            isDay: card.isDay,
-            size: 40,
+          _CardHeader(
+            icon: PhosphorIconsRegular.thermometerSimple,
+            color: secondaryColor,
+            label: card.targetLabel != null && card.targetLabel!.isNotEmpty
+                ? '${card.campus}캠퍼스 · ${card.targetLabel}'
+                : '${card.campus}캠퍼스 날씨',
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${card.campus}캠퍼스 날씨',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: mutedColor,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
+          const SizedBox(height: 2),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.end,
+                      spacing: 8,
+                      children: [
+                        Text(
+                          headlineTemp,
+                          style: TextStyle(
+                            fontSize: 30,
+                            height: 1.2,
+                            fontWeight: FontWeight.w600,
+                            color: titleColor,
+                            fontFeatures: tabularFigures,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            card.condition.label,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: titleColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (description.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        description,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.4,
+                          color: secondaryColor,
+                          fontFeatures: tabularFigures,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              AnimatedWeatherIcon(
+                condition: card.condition,
+                isDay: card.isDay,
+                size: 48,
+              ),
+            ],
+          ),
+          if (card.hourlyItems.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                for (final item in card.hourlyItems.take(5))
+                  Expanded(child: _WeatherHour(item: item)),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _WeatherHour extends StatelessWidget {
+  const _WeatherHour({required this.item});
+
+  final AiWeatherHourlyItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final titleColor = UpcomingDepartureColors.title(context);
+    final mutedColor = UpcomingDepartureColors.muted(context);
+
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+      decoration: item.isTarget
+          ? BoxDecoration(
+              color: AiChatSurface.inset(context),
+              borderRadius: BorderRadius.circular(12),
+            )
+          : null,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            item.time,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: item.isTarget ? FontWeight.w600 : FontWeight.w400,
+              color: item.isTarget ? titleColor : mutedColor,
+              fontFeatures: tabularFigures,
+            ),
+          ),
+          const SizedBox(height: 6),
+          AnimatedWeatherIcon(
+            condition: item.condition,
+            isDay: item.isDay,
+            size: 20,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            temperatureText(item.temperature),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: titleColor,
+              fontFeatures: tabularFigures,
+            ),
+          ),
+          if (item.rainProbability != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              '${item.rainProbability}%',
+              style: TextStyle(
+                fontSize: 12,
+                color: item.rainProbability! >= 40
+                    ? _busColor(context)
+                    : mutedColor,
+                fontFeatures: tabularFigures,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 공지·정류장 목록이 함께 쓰는 한 줄.
+class _ListRow extends StatelessWidget {
+  const _ListRow({
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+    this.titleMaxLines = 1,
+  });
+
+  final String title;
+  final String? subtitle;
+  final int titleMaxLines;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: titleMaxLines,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.4,
+                      fontWeight: FontWeight.w500,
+                      color: UpcomingDepartureColors.title(context),
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
                     Text(
-                      temperatureText(card.temperature),
+                      subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w600,
-                        color: titleColor,
+                        fontSize: 13,
+                        height: 1.4,
+                        color: UpcomingDepartureColors.muted(context),
                         fontFeatures: tabularFigures,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      card.condition.label,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: titleColor,
-                      ),
-                    ),
                   ],
-                ),
-                if (meta.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    meta.join(' · '),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: secondaryColor,
-                      fontFeatures: tabularFigures,
-                    ),
-                  ),
-                ] else if (card.message != null && card.message!.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    card.message!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: secondaryColor),
-                  ),
                 ],
-              ],
+              ),
             ),
-          ),
-          Icon(Icons.chevron_right, size: 18, color: mutedColor),
-        ],
+            const SizedBox(width: 12),
+            const _Caret(),
+          ],
+        ),
       ),
     );
   }
@@ -874,55 +1106,72 @@ class _NoticesCardWidget extends StatelessWidget {
 
   final AiNoticesCard card;
 
+  String _noticeTypeLabel(String rawType) {
+    return switch (rawType.toLowerCase()) {
+      'shuttle' => '셔틀버스',
+      'citybus' => '시내버스',
+      'update' => '업데이트',
+      _ => '앱',
+    };
+  }
+
+  void _openNoticeList() {
+    HapticFeedback.lightImpact();
+    if (!Get.isRegistered<NoticeViewModel>()) {
+      Get.put(NoticeViewModel());
+    }
+    Get.to(() => const NoticeListView());
+  }
+
   @override
   Widget build(BuildContext context) {
     final titleColor = UpcomingDepartureColors.title(context);
-    final secondaryColor = UpcomingDepartureColors.secondary(context);
-    final mutedColor = UpcomingDepartureColors.muted(context);
-    final hairline = UpcomingDepartureColors.hairline(context);
 
     return _CardShell(
+      bottomPadding: card.notices.isEmpty ? 16 : 6,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(
-                PhosphorIconsFill.warningCircle,
-                size: 18,
-                color: titleColor,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                card.keyword == null
-                    ? '최근 공지사항'
-                    : '"${card.keyword}" 공지사항',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: secondaryColor,
-                ),
-              ),
-            ],
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _openNoticeList,
+            child: _CardHeader(
+              icon: PhosphorIconsRegular.megaphoneSimple,
+              color: UpcomingDepartureColors.secondary(context),
+              label: card.keyword == null
+                  ? '최근 공지사항'
+                  : '"${card.keyword}" 공지사항',
+              trailing: const _Caret(label: '전체 보기'),
+            ),
           ),
-          const SizedBox(height: 10),
-          for (var i = 0; i < card.notices.length; i++) ...[
-            if (i > 0)
-              Divider(height: 16, thickness: 1, color: hairline),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () {
-                HapticFeedback.lightImpact();
-                Get.to(() => NoticeDetailView(notice: card.notices[i]));
-              },
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          card.notices[i].title,
+          for (final notice in card.emergencyNotices)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  Get.to(() => EmergencyNoticeDetailView(notice: notice));
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFB42318).withValues(
+                      alpha: _isDark(context) ? 0.18 : 0.06,
+                    ),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      const _MiniBadge(label: '긴급', isAlert: true),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          notice.title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -932,26 +1181,207 @@ class _NoticesCardWidget extends StatelessWidget {
                             color: titleColor,
                           ),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          DateFormat(
-                            'yyyy.MM.dd',
-                          ).format(card.notices[i].createdAt.toLocal()),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: mutedColor,
-                            fontFeatures: tabularFigures,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(width: 8),
+                      const _Caret(),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Icon(Icons.chevron_right, size: 18, color: mutedColor),
-                ],
+                ),
+              ),
+            ),
+          if (card.emergencyNotices.isNotEmpty && card.notices.isNotEmpty)
+            const SizedBox(height: 4),
+          for (final (i, notice) in card.notices.indexed) ...[
+            if (i > 0) const _RowDivider(),
+            _ListRow(
+              title: notice.title,
+              titleMaxLines: 2,
+              subtitle: [
+                if (card.pinnedNoticeIds.contains(notice.id)) '고정',
+                _noticeTypeLabel(notice.noticeType),
+                DateFormat('yyyy.MM.dd').format(notice.createdAt.toLocal()),
+              ].join(' · '),
+              onTap: () {
+                HapticFeedback.lightImpact();
+                Get.to(() => NoticeDetailView(notice: notice));
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _RowDivider extends StatelessWidget {
+  const _RowDivider();
+
+  @override
+  Widget build(BuildContext context) => Divider(
+    height: 1,
+    thickness: 1,
+    color: UpcomingDepartureColors.hairline(context),
+  );
+}
+
+class _ShuttleStationsCardWidget extends StatefulWidget {
+  const _ShuttleStationsCardWidget({required this.card});
+
+  final AiShuttleStationsCard card;
+
+  @override
+  State<_ShuttleStationsCardWidget> createState() =>
+      _ShuttleStationsCardWidgetState();
+}
+
+class _ShuttleStationsCardWidgetState
+    extends State<_ShuttleStationsCardWidget> {
+  static const int _initialVisibleCount = 5;
+  bool _expanded = false;
+
+  void _ensureShuttleViewModel() {
+    if (!Get.isRegistered<ShuttleViewModel>()) {
+      Get.put(ShuttleViewModel());
+    }
+  }
+
+  void _openStationDetail(int stationId) {
+    if (stationId <= 0) return;
+    HapticFeedback.lightImpact();
+    _ensureShuttleViewModel();
+    Get.to(() => NaverMapStationDetailView(stationId: stationId));
+  }
+
+  void _openAllStationsMap() {
+    HapticFeedback.lightImpact();
+    _ensureShuttleViewModel();
+    Get.to(() => const ShuttleStationMapView());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final card = widget.card;
+    if (card.stations.length == 1) return _buildSingle(card.stations.first);
+
+    final secondaryColor = UpcomingDepartureColors.secondary(context);
+    final total = card.totalCount ?? card.stations.length;
+    final hasMore = card.stations.length > _initialVisibleCount;
+    final hiddenCount = card.stations.length - _initialVisibleCount;
+    final visibleStations = hasMore && !_expanded
+        ? card.stations.take(_initialVisibleCount)
+        : card.stations;
+
+    return _CardShell(
+      bottomPadding: hasMore ? 16 : 6,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _openAllStationsMap,
+            child: _CardHeader(
+              icon: PhosphorIconsRegular.mapPin,
+              color: _shuttleColor(context),
+              label: '셔틀 정류장 위치 · $total곳',
+              trailing: const _Caret(label: '지도 보기'),
+            ),
+          ),
+          for (final (i, station) in visibleStations.indexed) ...[
+            if (i > 0) const _RowDivider(),
+            _ListRow(
+              title: station.name,
+              subtitle: station.description?.trim().isNotEmpty == true
+                  ? station.description
+                  : null,
+              onTap: () => _openStationDetail(station.id),
+            ),
+          ],
+          if (hasMore) ...[
+            const _RowDivider(),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() => _expanded = !_expanded);
+              },
+              child: Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      _expanded ? '접기' : '정류장 $hiddenCount곳 더 보기',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: secondaryColor,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      _expanded
+                          ? PhosphorIconsRegular.caretUp
+                          : PhosphorIconsRegular.caretDown,
+                      size: 14,
+                      color: secondaryColor,
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSingle(AiShuttleStationItem station) {
+    return _CardShell(
+      onTap: station.id > 0 ? () => _openStationDetail(station.id) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _CardHeader(
+            icon: PhosphorIconsRegular.mapPin,
+            color: _shuttleColor(context),
+            label: '셔틀 정류장 위치',
+            trailing: station.id > 0
+                ? const _Caret(label: '지도 보기')
+                : const SizedBox.shrink(),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _CardTitle(station.name),
+                    const SizedBox(height: 6),
+                    _CardMessage(
+                      station.description?.trim().isNotEmpty == true
+                          ? station.description!
+                          : '탭하면 지도에서 정확한 탑승 위치를 확인할 수 있어요.',
+                    ),
+                  ],
+                ),
+              ),
+              if (station.imageUrl?.trim().isNotEmpty == true) ...[
+                const SizedBox(width: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(
+                    station.imageUrl!,
+                    width: 68,
+                    height: 68,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ],
       ),
     );
@@ -966,23 +1396,16 @@ class _MiniBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isAlert
-        ? (isDark
-              ? const Color(0xFFB42318).withValues(alpha: 0.25)
-              : const Color(0xFFFDECEA))
-        : (isDark
-              ? Colors.white.withValues(alpha: 0.12)
-              : const Color(0xFFEEF0F3));
-    final fg = isAlert
-        ? (isDark ? const Color(0xFFFF8A80) : const Color(0xFFB42318))
-        : UpcomingDepartureColors.title(context);
-
+    final isDark = _isDark(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(4),
+        color: isAlert
+            ? (isDark
+                  ? const Color(0xFFF0756A).withValues(alpha: 0.18)
+                  : const Color(0xFFFDECEA))
+            : AiChatSurface.inset(context),
+        borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
         label,
@@ -990,7 +1413,9 @@ class _MiniBadge extends StatelessWidget {
           fontSize: 11,
           height: 1.2,
           fontWeight: FontWeight.w600,
-          color: fg,
+          color: isAlert
+              ? (isDark ? const Color(0xFFFF8A80) : const Color(0xFFB42318))
+              : UpcomingDepartureColors.secondary(context),
         ),
       ),
     );

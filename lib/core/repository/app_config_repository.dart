@@ -37,9 +37,15 @@ class BusDataRelease {
 
 /// `/api/app-config` 응답. 서버가 구버전이면 없는 필드는 null로 둔다.
 class AppConfig {
-  const AppConfig({this.taxiEnabled, this.busTimetable, this.busStatic});
+  const AppConfig({
+    this.taxiEnabled,
+    this.aiEnabled,
+    this.busTimetable,
+    this.busStatic,
+  });
 
   final bool? taxiEnabled;
+  final bool? aiEnabled;
   final BusDataRelease? busTimetable;
   final BusDataRelease? busStatic;
 
@@ -47,8 +53,10 @@ class AppConfig {
     final busData = json['bus_data'];
     final busDataMap = busData is Map<String, dynamic> ? busData : null;
     final taxiEnabled = json['taxi_enabled'];
+    final aiEnabled = json['ai_enabled'];
     return AppConfig(
       taxiEnabled: taxiEnabled is bool ? taxiEnabled : null,
+      aiEnabled: aiEnabled is bool ? aiEnabled : null,
       busTimetable: BusDataRelease.tryParse(busDataMap?['timetable']),
       busStatic: BusDataRelease.tryParse(busDataMap?['static']),
     );

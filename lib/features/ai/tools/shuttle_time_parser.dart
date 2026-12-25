@@ -305,13 +305,17 @@ DateTime? parseKoreanClock(
   int? hour;
   var minute = 0;
   var second = 0;
+  var isExplicit24h = false;
 
   // 1) HH:mm(:ss)
   final colonMatch = RegExp(
     r'(\d{1,2})\s*:\s*(\d{1,2})(?::(\d{1,2}))?',
   ).firstMatch(trimmed);
   if (colonMatch != null) {
-    hour = int.tryParse(colonMatch.group(1)!);
+    final hourStr = colonMatch.group(1)!;
+    hour = int.tryParse(hourStr);
+    isExplicit24h =
+        !isPm && !isAm && hourStr.length == 2 && hourStr.startsWith('0');
     minute = int.tryParse(colonMatch.group(2)!) ?? 0;
     second = int.tryParse(colonMatch.group(3) ?? '0') ?? 0;
   } else {
@@ -358,7 +362,12 @@ DateTime? parseKoreanClock(
     hour += 12;
   } else if (isAm && hour == 12) {
     hour = 0;
-  } else if (!isPm && !isAm && inferCampusAmPm && hour >= 1 && hour <= 11) {
+  } else if (!isPm &&
+      !isAm &&
+      !isExplicit24h &&
+      inferCampusAmPm &&
+      hour >= 1 &&
+      hour <= 11) {
     if (hour <= 6) {
       // 새벽 1~6시 셔틀은 없으므로 13~18시(오후)로 해석한다.
       hour += 12;
@@ -424,7 +433,7 @@ int? parseKoreanDurationMinutes(String text) {
     if (!RegExp(r'(?:\d{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시\s*$')
         .hasMatch(before)) {
       final mins = int.tryParse(minMatch.group(1)!);
-      if (mins != null && mins > 0 && mins <= 360) {
+      if (mins != null && mins > 0 && mins <= 720) {
         return mins;
       }
     }
@@ -557,10 +566,10 @@ ShuttleQueryConstraints parseShuttleConstraints(
   }
 
   // 5) 상대 소요/대기 시간 오프셋 (now + duration)
-  // 예: "정류장까지 15분 걸리는데", "걸어서 15분", "75분 수업 끝나고", "10분 뒤에 나가면", "1시간 반 뒤"
+  // 예: "정류장까지 15분 걸리는데", "걸어서 15분", "75분 수업 끝나고", "5시간 뒤에 수업 끝나는데", "1시간 반 뒤"
   if (afterTime == null && isToday) {
     final relOffsetMatch = RegExp(
-      '($_durationTokenPattern)\\s*(?:짜리\\s*)?(?:(?:수업|강의|시험|회의|점심|밥|준비)\\s*)?(?:걸리|걸려|소요|뒤|후|있다가|끝나고|끝나면|마치고|나가|출발)',
+      '($_durationTokenPattern)\\s*(?:정도|쯤|가량)?\\s*(?:짜리\\s*)?(?:(?:수업|강의|시험|회의|점심|밥|준비)\\s*)?(?:걸리|걸려|소요|뒤|후|있다가|끝나고|끝나면|마치고|나가|출발)',
     ).firstMatch(text);
     final walkMatch = RegExp(
       '(?:정류장까지|걸어서|도보로?|이동(?:시간)?|준비(?:하는\\s*데)?)\\s*($_durationTokenPattern)',

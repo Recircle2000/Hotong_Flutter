@@ -1,6 +1,15 @@
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
 
+/// 운행이 없거나 끝났다고 말하는 표현. 여기 없는 표현으로 맞게 답하면
+/// 오답으로 보고 고정 문구로 바꿔 버리므로, 부정형을 폭넓게 인정한다.
+final RegExp _noServicePattern = RegExp(
+  r'없|않|못|끝|종료|마감|지났|미운행|운휴|휴무|불가|어렵|쉬어요|쉬는|'
+  r'운행\s*안|안\s*(?:다녀|다닙|다니|운행|와|해|보)',
+);
+
+bool _mentionsNoService(String text) => _noServicePattern.hasMatch(text);
+
 /// 답변 텍스트에서 추출한 시각 표현 1건.
 class MentionedClock {
   const MentionedClock({
@@ -138,9 +147,8 @@ List<MentionedClock> extractMentionedClocks(String text) {
 
   if (card.locationMode) {
     if (card.livePositions.isEmpty) {
-      final mentionsUnavailable = RegExp(
-        r'없|안\s*보|미운행|기점',
-      ).hasMatch(modelText);
+      final mentionsUnavailable = _mentionsNoService(modelText) ||
+          modelText.contains('기점');
       if (!mentionsUnavailable) {
         return (
           text: formatCityBusAnswer(card),
@@ -190,9 +198,7 @@ List<MentionedClock> extractMentionedClocks(String text) {
   }
 
   if (card.departures.isEmpty) {
-    final mentionsUnavailable = RegExp(
-      r'없|끝|종료|운행\s*안|미운행',
-    ).hasMatch(modelText);
+    final mentionsUnavailable = _mentionsNoService(modelText);
     if (!mentionsUnavailable) {
       return (
         text: formatCityBusAnswer(card),
@@ -291,9 +297,7 @@ String formatCityBusAnswer(AiCityBusCard card) {
   }
 
   if (card.journeys.isEmpty) {
-    final mentionsUnavailable = RegExp(
-      r'없|끝|종료|운행\s*안|미운행|불가|못|어렵',
-    ).hasMatch(modelText);
+    final mentionsUnavailable = _mentionsNoService(modelText);
     if (!mentionsUnavailable) {
       return (
         text: formatShuttleJourneyAnswer(card),
@@ -344,9 +348,7 @@ String formatCityBusAnswer(AiCityBusCard card) {
   }
 
   if (card.departures.isEmpty) {
-    final mentionsUnavailable = RegExp(
-      r'없|끝|종료|운행\s*안|미운행|불가|못|어렵',
-    ).hasMatch(modelText);
+    final mentionsUnavailable = _mentionsNoService(modelText);
     if (!mentionsUnavailable) {
       return (
         text: formatShuttleDeparturesAnswer(card),
@@ -508,5 +510,9 @@ String formatInfoCardAnswer(AiInfoCard card) {
     AiSubwayCard() => formatSubwayAnswer(card),
     AiWeatherCard() => formatWeatherAnswer(card),
     AiNoticesCard() => formatNoticesAnswer(card),
+    AiShuttleStationsCard() =>
+      card.stations.length == 1
+          ? '${card.stations.first.name} 정류장 위치를 아래 카드에서 확인해 보세요.'
+          : '셔틀 정류장 ${card.totalCount ?? card.stations.length}곳의 위치를 아래 카드에서 확인해 보세요.',
   };
 }

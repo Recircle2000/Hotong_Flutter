@@ -1,7 +1,9 @@
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
+import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/tools/ai_location_context.dart';
 import 'package:hsro/features/ai/tools/ai_tool_common.dart';
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
+import 'package:hsro/features/ai/tools/tool_fallback_runner.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/repository/shuttle_repository.dart';
 import 'package:intl/intl.dart';
@@ -14,6 +16,142 @@ final RegExp _anyPlaceKeywordPattern = RegExp(
 final RegExp _routeNumberPattern = RegExp(
   r'(순환\s*\d+|\d+\s*번|\b(?:1000|810|820|821|822|24|81)\b)',
 );
+
+/// 시간표·다음 차를 묻는 표현. 분실물·탑승 규정처럼 출발지를 몰라도 답할 수 있는 질문과 구분한다.
+final RegExp _scheduleQuestionPattern = RegExp(
+  r'시간표|언제|몇\s*시|첫\s*차|막\s*차|마지막|다음|이후|이전|지금|실시간|어디\s*쯤|어디야|알려|'
+  r'(?:셔틀|버스|지하철|전철|1호선)\s*(?:은|는|이|가|도)?\s*(?:있|없|좀|\?|$)',
+);
+
+final RegExp _nonScheduleQuestionPattern = RegExp(
+  r'두고\s*(?:내|왔)|놓고\s*(?:내|왔)|잃어|분실|현금|카드|환승|갈아|예약|외부인|휠체어|자전거|'
+  r'탈\s*수|태워|실어|실을',
+);
+
+bool _isBareScheduleQuestion(String text) =>
+    _scheduleQuestionPattern.hasMatch(text) &&
+    !_nonScheduleQuestionPattern.hasMatch(text);
+
+bool _mentionsPlace(String text) =>
+    RegExp(r'아산|천안|아캠|천캠|[가-힣]역').hasMatch(text) ||
+    _anyPlaceKeywordPattern.hasMatch(text);
+
+/// 서버 AI가 기본 출발지로 답한 뒤, 현재 위치가 다른 정류장 근처일 때 보여 줄 선택 버튼.
+///
+/// 현재 위치에서 알아낸 정류장 이름은 AI 서버로 보내지 않는다.
+/// 버튼을 누르면 앱이 [AiSuggestion.localLookup]으로 시간표를 직접 조회해 답한다.
+AiClarification? buildNearbyOriginOffer(
+  String userMessage, {
+  required AiNearbyPlace? nearbyPlace,
+  required AiInfoCard answeredCard,
+}) {
+  if (nearbyPlace == null) return null;
+  final text = userMessage.trim();
+  final lower = text.toLowerCase();
+  final place = nearbyPlace.label;
+  final placeNorm = normalizeAiPlace(nearbyPlace.stationName);
+  final defaultCampus = resolveAiCampus(null);
+  final isDefaultCampus =
+      nearbyPlace.isCampus && nearbyPlace.campus == defaultCampus;
+
+  AiClarification offer(String label, String prompt, AiLocalLookup lookup) =>
+      AiClarification(
+        question: '현재 위치 · ${nearbyPlace.badgeText}',
+        suggestions: [
+          AiSuggestion(label: label, prompt: prompt, localLookup: lookup),
+        ],
+      );
+
+  if (answeredCard is AiSubwayCard) {
+    final nearStation = placeNorm.contains('천안아산') || placeNorm.contains('아산역')
+        ? '아산'
+        : (placeNorm.contains('천안역') ? '천안' : null);
+    if (nearStation == null ||
+        nearStation == answeredCard.stationName ||
+        _mentionsPlace(lower)) {
+      return null;
+    }
+    return offer(
+      '$nearStation역으로 보기',
+      _composeSelectedPrompt(text, '$nearStation역 1호선 지하철'),
+      const AiLocalLookup(AiToolDomain.subway),
+    );
+  }
+
+  // 날씨처럼 목적지가 없는 질문은 "여기"라고 물었을 때만 다른 캠퍼스를 제안한다.
+  if (answeredCard is AiWeatherCard) {
+    final campus = nearbyPlace.campus;
+    if (campus == null ||
+        campus == answeredCard.campus ||
+        applyNearbyOriginIfNeeded(text, nearbyPlace) == null) {
+      return null;
+    }
+    return offer(
+      '$campus캠퍼스 날씨로 보기',
+      _composeSelectedPrompt(text, '$campus캠퍼스 날씨'),
+      const AiLocalLookup(AiToolDomain.weather),
+    );
+  }
+
+  final isShuttle =
+      answeredCard is AiShuttleJourneyCard ||
+      answeredCard is AiShuttleDeparturesCard;
+  final isCityBus = answeredCard is AiCityBusCard;
+  if (!isShuttle && !isCityBus) return null;
+  if (isDefaultCampus || (isCityBus && !nearbyPlace.supportsCityBus)) {
+    return null;
+  }
+
+  final statedDestination = inferShuttleFallbackArgs(text)['destination'];
+  final lookup = isShuttle
+      ? AiLocalLookup(
+          AiToolDomain.shuttle,
+          args: {
+            'origin': nearbyPlace.stationName,
+            if (statedDestination != null) 'destination': statedDestination,
+          },
+        )
+      : const AiLocalLookup(AiToolDomain.cityBus);
+
+  // 목적지만 말한 질문("아캠 가는 셔틀")은 목적지를 그대로 두고 출발지만 바꾼다.
+  final rewritten = applyNearbyOriginIfNeeded(text, nearbyPlace);
+  if (rewritten != null) {
+    return offer('$place 출발로 보기', rewritten.rewrittenPrompt, lookup);
+  }
+  if (_mentionsPlace(lower) ||
+      _routeNumberPattern.hasMatch(text) ||
+      !_isBareScheduleQuestion(lower)) {
+    return null;
+  }
+  // 셔틀은 한 방향만 서는 정류장이 있어 갈 수 있는 캠퍼스를 조회할 때 고른다.
+  final condition = isShuttle
+      ? '$place에서 출발하는 셔틀'
+      : (nearbyPlace.isCampus
+            ? '$place에서 출발하는 시내버스'
+            : '$place에서 $defaultCampus캠퍼스 가는 시내버스');
+  return offer(
+    '$place 출발로 보기',
+    _composeSelectedPrompt(text, condition),
+    lookup,
+  );
+}
+
+/// 서버 AI가 답할 수 있을 때, 역 이름 없는 1호선 질문에 붙일 설정상의 기본 역 문맥.
+/// 서버는 캠퍼스만 알기 때문에 설정에서 고른 역이 다르면 엉뚱한 역을 안내하게 된다.
+/// 현재 위치가 아니라 사용자가 설정한 값만 쓴다.
+String? buildDefaultSubwayStationHint(String userMessage) {
+  final text = userMessage.trim().toLowerCase();
+  final asksSubway =
+      text.contains('지하철') || text.contains('1호선') || text.contains('전철');
+  if (!asksSubway ||
+      !_isBareScheduleQuestion(text) ||
+      text.contains('셔틀') ||
+      text.contains('버스') ||
+      _mentionsPlace(text)) {
+    return null;
+  }
+  return '${resolveAiSubwayStation()}역 1호선 지하철';
+}
 
 /// 기본 캠퍼스·역명은 인자가 비어 있을 때 Dart 도구가 자동으로 채우므로 프롬프트에 넣지 않는다.
 /// 대신 상대 날짜·요일·시간 산술 표현이 있는 질문에 한해 Dart가 이미 계산한
@@ -43,9 +181,17 @@ String buildHsroTurnPrompt(
   return '$userMessage\n(${hints.join(' · ')})';
 }
 
+String _composeSelectedPrompt(String originalMessage, String selection) {
+  final base = originalMessage.trim();
+  if (base.isEmpty) return selection;
+  return '$base\n($selection)';
+}
+
 /// 3B 모델에 빈 인자({}) 툴콜을 맡기면 오작동하기 쉬운 모호한 단독 질문
 /// ("셔틀 시간표좀", "시내버스 알려줘", "지하철 시간표좀" 등)을
 /// 모델 호출 전에 확정적으로 역질문 + 선택 버튼으로 처리한다(1-A).
+///
+/// 서버 AI를 쓸 때는 부르지 않는다. 서버는 기본값으로 바로 답하고, 정말 모호할 때만 스스로 되묻는다.
 Future<({AiClarification clarification, AiThoughtStep step})?>
 tryBuildPreClarification(
   String userMessage, {
@@ -54,11 +200,21 @@ tryBuildPreClarification(
   void Function(List<ShuttleStation>)? onStationsLoaded,
   DateTime Function()? nowProvider,
   AiNearbyPlace? nearbyPlace,
+  bool skipShuttle = false,
+  bool skipCityBus = false,
+  bool skipSubway = false,
 }) async {
   final trimmed = userMessage.trim();
   if (trimmed.isEmpty) return null;
 
   final lower = trimmed.toLowerCase();
+  final asksGuideOrLocation = RegExp(
+    r'얼마|요금|가격|무료|유료|결제|교통카드|탑승\s*조건|어떻게\s*타|탑승\s*방법|'
+    r'정류장|정거장|타는\s*곳|승차|탑승\s*위치|어디서\s*타|어디에\s*서|'
+    r'개강|종강|학사\s*일정|분실물|문의처|연락처|사용법|이용\s*방법|규정|원칙|통학버스',
+  ).hasMatch(lower);
+  if (asksGuideOrLocation) return null;
+
   final asksShuttle = lower.contains('셔틀');
   final asksCityBus =
       lower.contains('시내버스') || (!asksShuttle && lower.contains('버스'));
@@ -83,26 +239,9 @@ tryBuildPreClarification(
   final constraints = parseShuttleConstraints(trimmed, now);
   final dateStr =
       constraints.resolvedDate?.dateStr ?? DateFormat('yyyy-MM-dd').format(now);
-  final todayStr = DateFormat('yyyy-MM-dd').format(now);
-  final dateHint = dateStr == todayStr ? null : dateStr;
-  final afterStr = constraints.afterTime;
-  final beforeStr = constraints.beforeTime;
-  final arriveByStr = constraints.arriveBy;
-  final busKind = constraints.intent == ShuttleQueryIntent.last
-      ? '막차 '
-      : (constraints.intent == ShuttleQueryIntent.first ? '첫차 ' : '');
-
-  final qualifierParts = <String>[
-    if (dateHint != null) dateHint,
-    if (afterStr != null) '$afterStr 이후',
-    if (beforeStr != null) '$beforeStr 이전',
-    if (arriveByStr != null) '$arriveByStr까지 도착',
-    if (busKind.isNotEmpty) busKind.trim(),
-  ];
-  final qualifier =
-      qualifierParts.isEmpty ? '' : '${qualifierParts.join(' ')} ';
 
   if (asksShuttle) {
+    if (skipShuttle) return null;
     if (_anyPlaceKeywordPattern.hasMatch(trimmed)) return null;
     final mentionsAsan = lower.contains('아캠') || lower.contains('아산');
     final mentionsCheonan = lower.contains('천캠') || lower.contains('천안');
@@ -152,12 +291,17 @@ tryBuildPreClarification(
           for (final dest in prioritized)
             AiSuggestion(
               label: shuttleChipLabel(dest),
-              prompt:
-                  '${originStation.name}에서 ${shuttleChipLabel(dest)} 가는 $qualifier셔틀 알려줘',
+              prompt: _composeSelectedPrompt(
+                trimmed,
+                '${originStation.name}에서 ${shuttleChipLabel(dest)} 가는 셔틀',
+              ),
             ),
           AiSuggestion(
             label: '전체 시간표',
-            prompt: '${originStation.name} $qualifier전체 셔틀 시간표 알려줘',
+            prompt: _composeSelectedPrompt(
+              trimmed,
+              '${originStation.name} 전체 셔틀 시간표',
+            ),
           ),
         ];
         return (
@@ -238,6 +382,7 @@ tryBuildPreClarification(
   }
 
   if (asksCityBus) {
+    if (skipCityBus) return null;
     if (_anyPlaceKeywordPattern.hasMatch(trimmed) ||
         _routeNumberPattern.hasMatch(trimmed)) {
       return null;
@@ -260,33 +405,54 @@ tryBuildPreClarification(
           ? [
               AiSuggestion(
                 label: '천안터미널·천안역',
-                prompt: '천안캠퍼스에서 천안터미널 가는 $qualifier시내버스 알려줘',
+                prompt: _composeSelectedPrompt(
+                  trimmed,
+                  '천안캠퍼스에서 천안터미널 가는 시내버스',
+                ),
               ),
               AiSuggestion(
                 label: '천안캠퍼스행',
-                prompt: '천안캠퍼스로 오는 $qualifier시내버스 알려줘',
+                prompt: _composeSelectedPrompt(
+                  trimmed,
+                  '천안캠퍼스로 오는 시내버스',
+                ),
               ),
               AiSuggestion(
                 label: '전체 시간표',
-                prompt: '천안캠퍼스 $qualifier전체 시내버스 시간표 알려줘',
+                prompt: _composeSelectedPrompt(
+                  trimmed,
+                  '천안캠퍼스 전체 시내버스 시간표',
+                ),
               ),
             ]
           : [
               AiSuggestion(
                 label: '천안아산역(KTX)',
-                prompt: '아산캠퍼스에서 천안아산역 가는 $qualifier시내버스 알려줘',
+                prompt: _composeSelectedPrompt(
+                  trimmed,
+                  '아산캠퍼스에서 천안아산역 가는 시내버스',
+                ),
               ),
               AiSuggestion(
                 label: '온양온천·터미널',
-                prompt: '아산캠퍼스에서 온양온천 가는 $qualifier시내버스 알려줘',
+                prompt: _composeSelectedPrompt(
+                  trimmed,
+                  '아산캠퍼스에서 온양온천 가는 시내버스',
+                ),
               ),
               AiSuggestion(
                 label: '아산캠퍼스행',
-                prompt: '아산캠퍼스로 오는 $qualifier시내버스 알려줘',
+                prompt: _composeSelectedPrompt(
+                  trimmed,
+                  '아산캠퍼스로 오는 시내버스',
+                ),
               ),
               AiSuggestion(
                 label: '전체 시간표',
-                prompt: '아산캠퍼스 $qualifier전체 시내버스 시간표 알려줘',
+                prompt: _composeSelectedPrompt(
+                  trimmed,
+                  '아산캠퍼스 전체 시내버스 시간표',
+                ),
               ),
             ];
       return AiClarification(
@@ -312,12 +478,17 @@ tryBuildPreClarification(
         final chips = [
           AiSuggestion(
             label: '$targetCampus캠퍼스행 (실시간)',
-            prompt:
-                '${nearbyPlace.label}에서 $targetCampus캠퍼스 가는 $qualifier시내버스 위치 알려줘',
+            prompt: _composeSelectedPrompt(
+              trimmed,
+              '${nearbyPlace.label}에서 $targetCampus캠퍼스 가는 시내버스 위치',
+            ),
           ),
           AiSuggestion(
             label: '$targetCampus캠퍼스 출발 시간표',
-            prompt: '$targetCampus캠퍼스 $qualifier전체 시내버스 시간표 알려줘',
+            prompt: _composeSelectedPrompt(
+              trimmed,
+              '$targetCampus캠퍼스 전체 시내버스 시간표',
+            ),
           ),
         ];
         return (
@@ -375,31 +546,12 @@ tryBuildPreClarification(
   }
 
   if (asksSubway) {
+    if (skipSubway) return null;
     if (_anyPlaceKeywordPattern.hasMatch(trimmed) ||
         lower.contains('아산') ||
         lower.contains('천안')) {
       return null;
     }
-    final dirHint =
-        (lower.contains('상행') ||
-            lower.contains('서울') ||
-            lower.contains('청량리') ||
-            lower.contains('수원'))
-        ? '상행'
-        : ((lower.contains('하행') || lower.contains('신창')) ? '하행' : null);
-    final dayHint = (lower.contains('주말') ||
-            lower.contains('토요일') ||
-            lower.contains('일요일'))
-        ? '주말'
-        : (lower.contains('평일') ? '평일' : null);
-    final subParts = <String>[
-      if (dayHint != null) dayHint,
-      if (dirHint != null) dirHint,
-      if (afterStr != null) '$afterStr 이후',
-      if (beforeStr != null) '$beforeStr 이전',
-      if (busKind.isNotEmpty) busKind.trim(),
-    ];
-    final subQualifier = subParts.isEmpty ? '' : '${subParts.join(' ')} ';
     final nearCheonanStation =
         nearbyPlace != null &&
         normalizeAiPlace(nearbyPlace.stationName).contains('천안역');
@@ -409,11 +561,11 @@ tryBuildPreClarification(
             normalizeAiPlace(nearbyPlace.stationName).contains('아산역'));
     final asanChip = AiSuggestion(
       label: '아산역 (천안아산)',
-      prompt: '아산역 ${subQualifier}1호선 지하철 시간표 알려줘',
+      prompt: _composeSelectedPrompt(trimmed, '아산역 1호선 지하철'),
     );
     final cheonanChip = AiSuggestion(
       label: '천안역',
-      prompt: '천안역 ${subQualifier}1호선 지하철 시간표 알려줘',
+      prompt: _composeSelectedPrompt(trimmed, '천안역 1호선 지하철'),
     );
     final chips = nearCheonanStation
         ? [cheonanChip, asanChip]

@@ -8,6 +8,7 @@ import 'package:hsro/features/notice/models/notice_model.dart';
 import 'package:hsro/features/notice/repository/notice_repository.dart';
 import 'package:hsro/features/notice/viewmodel/notice_viewmodel.dart';
 import 'package:hsro/features/subway/repository/subway_repository.dart';
+import 'package:hsro/features/weather/models/weather_models.dart';
 import 'package:hsro/features/weather/repository/weather_repository.dart';
 import 'package:hsro/features/weather/viewmodel/weather_viewmodel.dart';
 import 'package:intl/intl.dart';
@@ -150,13 +151,13 @@ LocalAiTool buildSubwayTool({
             }
             upcoming.sort((a, b) => a.dt.compareTo(b.dt));
             directions[direction] =
-                upcoming.take(3).map((e) => e.map).toList();
+                upcoming.take(4).map((e) => e.map).toList();
           });
 
           final cardByDir = <String, List<AiSubwayTrainItem>>{};
           directions.forEach((dir, list) {
             cardByDir[dir] = list
-                .take(3)
+                .take(4)
                 .map(
                   (m) => AiSubwayTrainItem(
                     departureTime: m['departureTime'] as String,
@@ -172,6 +173,8 @@ LocalAiTool buildSubwayTool({
               stationName: schedule.stationName,
               dayType: schedule.dayType,
               trainsByDirection: cardByDir,
+              afterTime: afterDt != null ? formatAiHm(afterDt) : null,
+              beforeTime: beforeDt != null ? formatAiHm(beforeDt) : null,
             ),
           );
 
@@ -208,13 +211,15 @@ LocalAiTool buildSubwayTool({
 
 LocalAiTool buildWeatherTool({
   required WeatherRepository weatherRepo,
+  DateTime Function()? nowFn,
   required AiToolTracer runTraced,
   AiInfoCardCallback? onCard,
+  String? Function()? currentUserMessageProvider,
 }) {
   return LocalAiTool(
     name: 'get_weather',
     description:
-        'Get current weather, 8-hour hourly forecast, and 3-day daily forecast for a campus (아산 or 천안).',
+        'Get campus weather (current, up to 48h hourly, 7-day daily) for 아산 or 천안. Pass date/time when user asks a specific time or day.',
     parameters: const [
       ToolParameter(
         name: 'campus',
@@ -222,9 +227,23 @@ LocalAiTool buildWeatherTool({
         description: '아산 or 천안. Omit for current campus.',
         optional: true,
       ),
+      ToolParameter(
+        name: 'date',
+        type: ToolArgumentType.string,
+        description: 'Target date yyyy-MM-dd. Omit for today.',
+        optional: true,
+      ),
+      ToolParameter(
+        name: 'time',
+        type: ToolArgumentType.string,
+        description: 'Target 24h HH:mm when user asks a specific time.',
+        optional: true,
+      ),
     ],
     onCall: (arguments) {
       final campus = resolveAiCampus(arguments['campus']);
+      final now = (nowFn ?? DateTime.now)();
+      final userMessage = currentUserMessageProvider?.call() ?? '';
       return runTraced(
         toolName: 'get_weather',
         arguments: arguments,
@@ -238,7 +257,228 @@ LocalAiTool buildWeatherTool({
             final today = forecast.daily.isEmpty ? null : forecast.daily.first;
             final nextHour =
                 forecast.hourly.isEmpty ? null : forecast.hourly.first;
-            if (current != null) {
+
+            final rawDate = arguments['date']?.toString().trim();
+            final parsedArgDate =
+                rawDate != null && rawDate.isNotEmpty
+                    ? resolveKoreanDate(rawDate, now)
+                    : null;
+            final parsedMsgDate =
+                userMessage.isNotEmpty
+                    ? resolveKoreanDate(userMessage, now)
+                    : null;
+            final targetDay =
+                parsedArgDate?.date ??
+                parsedMsgDate?.date ??
+                DateTime(now.year, now.month, now.day);
+
+            final rawTime = arguments['time']?.toString().trim();
+            DateTime? targetDt;
+            if (rawTime != null && rawTime.isNotEmpty) {
+              targetDt = parseKoreanClock(
+                targetDay,
+                rawTime,
+                now: now,
+                inferCampusAmPm: true,
+              );
+            } else if (userMessage.isNotEmpty) {
+              final c = parseShuttleConstraints(userMessage, now);
+              final clockStr = c.arriveBy ?? c.afterTime ?? c.beforeTime;
+              targetDt = clockStr != null
+                  ? parseKoreanClock(
+                      targetDay,
+                      clockStr,
+                      now: now,
+                      inferCampusAmPm: true,
+                    )
+                  : parseKoreanClock(
+                      targetDay,
+                      userMessage,
+                      now: now,
+                      inferCampusAmPm: true,
+                    );
+              if (targetDt == null) {
+                if (RegExp(r'밤|야간').hasMatch(userMessage)) {
+                  targetDt = DateTime(targetDay.year, targetDay.month, targetDay.day, 21);
+                } else if (RegExp(r'저녁|퇴근|하교').hasMatch(userMessage)) {
+                  targetDt = DateTime(targetDay.year, targetDay.month, targetDay.day, 18);
+                } else if (RegExp(r'오후|낮|점심').hasMatch(userMessage)) {
+                  targetDt = DateTime(targetDay.year, targetDay.month, targetDay.day, 15);
+                } else if (RegExp(r'오전|아침|등교').hasMatch(userMessage)) {
+                  targetDt = DateTime(targetDay.year, targetDay.month, targetDay.day, 9);
+                }
+              }
+            }
+
+            final localHourly = forecast.hourly;
+            List<WeatherHour> selectedHourly = const [];
+            WeatherHour? matchedHour;
+
+            if (localHourly.isNotEmpty) {
+              if (targetDt != null) {
+                var bestIdx = 0;
+                var bestDiff =
+                    localHourly.first.time.toLocal().difference(targetDt).abs();
+                for (var i = 1; i < localHourly.length; i++) {
+                  final diff =
+                      localHourly[i].time.toLocal().difference(targetDt).abs();
+                  if (diff < bestDiff) {
+                    bestDiff = diff;
+                    bestIdx = i;
+                  }
+                }
+                if (bestDiff.inMinutes <= 90) {
+                  matchedHour = localHourly[bestIdx];
+                  var start = (bestIdx - 1).clamp(0, localHourly.length - 1);
+                  final end = (start + 4).clamp(0, localHourly.length);
+                  start = (end - 4).clamp(0, localHourly.length);
+                  selectedHourly = localHourly.sublist(start, end);
+                }
+              } else {
+                final sameDay = localHourly.where((h) {
+                  final l = h.time.toLocal();
+                  return l.year == targetDay.year &&
+                      l.month == targetDay.month &&
+                      l.day == targetDay.day;
+                }).toList();
+                if (sameDay.isNotEmpty) {
+                  const anchorHours = {9, 12, 15, 18, 21};
+                  final indices = <int>[0];
+                  for (var i = 1; i < sameDay.length; i++) {
+                    if (anchorHours.contains(sameDay[i].time.toLocal().hour)) {
+                      indices.add(i);
+                    }
+                  }
+                  if (indices.length < 4) {
+                    for (var i = 0; i < sameDay.length && indices.length < 4; i++) {
+                      if (!indices.contains(i)) indices.add(i);
+                    }
+                  }
+                  var peakIdx = 0;
+                  for (var i = 1; i < sameDay.length; i++) {
+                    if ((sameDay[i].precipitationProbability ?? 0) >
+                        (sameDay[peakIdx].precipitationProbability ?? 0)) {
+                      peakIdx = i;
+                    }
+                  }
+                  if ((sameDay[peakIdx].precipitationProbability ?? 0) >= 40 &&
+                      !indices.contains(peakIdx)) {
+                    indices.add(peakIdx);
+                  }
+                  indices.sort();
+                  selectedHourly =
+                      indices.take(5).map((i) => sameDay[i]).toList();
+                }
+              }
+            }
+
+            final selectedDaily = forecast.daily.take(3).toList();
+            final hasTargetDaily = selectedDaily.any(
+              (d) =>
+                  d.date.year == targetDay.year &&
+                  d.date.month == targetDay.month &&
+                  d.date.day == targetDay.day,
+            );
+            if (!hasTargetDaily) {
+              final extra = forecast.daily.where(
+                (d) =>
+                    d.date.year == targetDay.year &&
+                    d.date.month == targetDay.month &&
+                    d.date.day == targetDay.day,
+              );
+              if (extra.isNotEmpty) {
+                selectedDaily.add(extra.first);
+              }
+            }
+
+            Map<String, dynamic> formatHourMap(WeatherHour h) {
+              final l = h.time.toLocal();
+              final isSameDay =
+                  l.year == now.year && l.month == now.month && l.day == now.day;
+              return {
+                'time': isSameDay
+                    ? formatAiHm(l)
+                    : '${DateFormat('MM-dd').format(l)} ${formatAiHm(l)}',
+                'temp': h.temperature,
+                'cond': h.condition.label,
+                if (h.precipitationProbability != null)
+                  'rainProb': h.precipitationProbability,
+                if (h.rainText != null) 'rain': h.rainText,
+                if (h.snowText != null) 'snow': h.snowText,
+              };
+            }
+
+            final cardHourly = selectedHourly
+                .map(
+                  (h) => AiWeatherHourlyItem(
+                    time: formatAiHm(h.time.toLocal()),
+                    temperature: h.temperature,
+                    condition: h.condition,
+                    isDay: h.isDay,
+                    rainProbability: h.precipitationProbability,
+                    isTarget:
+                        matchedHour != null && h.time == matchedHour.time,
+                  ),
+                )
+                .toList();
+
+            final targetDailyMatches = forecast.daily.where(
+              (d) =>
+                  d.date.year == targetDay.year &&
+                  d.date.month == targetDay.month &&
+                  d.date.day == targetDay.day,
+            );
+            final targetDaily =
+                targetDailyMatches.isNotEmpty ? targetDailyMatches.first : today;
+            final isTodayTarget =
+                targetDay.year == now.year &&
+                targetDay.month == now.month &&
+                targetDay.day == now.day;
+
+            if (matchedHour != null) {
+              final mhLocal = matchedHour.time.toLocal();
+              final dayDiff = DateTime(mhLocal.year, mhLocal.month, mhLocal.day)
+                  .difference(DateTime(now.year, now.month, now.day))
+                  .inDays;
+              final dayPrefix = dayDiff == 0
+                  ? '오늘'
+                  : (dayDiff == 1 ? '내일' : '${mhLocal.month}/${mhLocal.day}');
+              onCard?.call(
+                AiWeatherCard(
+                  campus: campus,
+                  targetLabel: '$dayPrefix ${formatAiHm(mhLocal)} 예보',
+                  temperature: matchedHour.temperature,
+                  condition: matchedHour.condition,
+                  isDay: matchedHour.isDay,
+                  minTemp: targetDaily?.minTemperature,
+                  maxTemp: targetDaily?.maxTemperature,
+                  rainProbability: matchedHour.precipitationProbability,
+                  hourlyItems: cardHourly,
+                ),
+              );
+            } else if (!isTodayTarget && targetDaily != null) {
+              final dayLabel =
+                  '${targetDay.month}월 ${targetDay.day}일(${weekdayKorean(targetDay.weekday)}) 예보';
+              final amPart =
+                  '오전 ${targetDaily.amCondition.label}'
+                  '${targetDaily.amProbability != null ? ' ${targetDaily.amProbability}%' : ''}';
+              final pmPart =
+                  '오후 ${targetDaily.pmCondition.label}'
+                  '${targetDaily.pmProbability != null ? ' ${targetDaily.pmProbability}%' : ''}';
+              onCard?.call(
+                AiWeatherCard(
+                  campus: campus,
+                  targetLabel: dayLabel,
+                  temperature: null,
+                  condition: targetDaily.pmCondition,
+                  isDay: true,
+                  minTemp: targetDaily.minTemperature,
+                  maxTemp: targetDaily.maxTemperature,
+                  message: '$amPart · $pmPart',
+                  hourlyItems: cardHourly,
+                ),
+              );
+            } else if (current != null) {
               onCard?.call(
                 AiWeatherCard(
                   campus: campus,
@@ -250,12 +490,16 @@ LocalAiTool buildWeatherTool({
                   humidity: current.humidity,
                   windSpeed: current.windSpeed,
                   rainProbability: nextHour?.precipitationProbability,
+                  hourlyItems: cardHourly,
                 ),
               );
             }
+
             return {
               'campus': campus,
               'available': true,
+              'targetDate':
+                  '${DateFormat('yyyy-MM-dd').format(targetDay)}(${weekdayKorean(targetDay.weekday)})',
               if (current != null)
                 'current': {
                   'temperatureCelsius': current.temperature,
@@ -264,25 +508,13 @@ LocalAiTool buildWeatherTool({
                   'windSpeedMs': current.windSpeed,
                   'isDay': current.isDay,
                 },
-              'hourlyNext4': forecast.hourly
-                  .take(4)
-                  .map(
-                    (h) => {
-                      'time': formatAiHm(h.time.toLocal()),
-                      'temp': h.temperature,
-                      'cond': h.condition.label,
-                      if (h.precipitationProbability != null)
-                        'rainProb': h.precipitationProbability,
-                      if (h.rainText != null) 'rain': h.rainText,
-                      if (h.snowText != null) 'snow': h.snowText,
-                    },
-                  )
-                  .toList(),
-              'dailyNext3': forecast.daily
-                  .take(3)
+              if (matchedHour != null) 'targetHour': formatHourMap(matchedHour),
+              'hourly': selectedHourly.map(formatHourMap).toList(),
+              'daily': selectedDaily
                   .map(
                     (d) => {
-                      'date': DateFormat('MM-dd').format(d.date),
+                      'date':
+                          '${DateFormat('MM-dd').format(d.date)}(${weekdayKorean(d.date.weekday)})',
                       'min': d.minTemperature,
                       'max': d.maxTemperature,
                       'am': d.amCondition.label,

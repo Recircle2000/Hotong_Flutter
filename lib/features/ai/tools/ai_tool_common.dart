@@ -103,6 +103,26 @@ String formatAiDateLabel(DateTime target, DateTime now) {
   return md;
 }
 
+/// [formatAiDateLabel]이 만든 '12월 28일(월)' 형태의 라벨에서 날짜를 되찾는다.
+/// 라벨에는 연도가 없으므로 [now]에서 가장 가까운 해로 본다. 날짜가 없으면 null.
+DateTime? parseAiDateLabel(String label, DateTime now) {
+  final match = RegExp(r'(\d{1,2})월\s*(\d{1,2})일').firstMatch(label);
+  if (match == null) return null;
+  final month = int.parse(match.group(1)!);
+  final day = int.parse(match.group(2)!);
+  final today = DateTime(now.year, now.month, now.day);
+  DateTime? closest;
+  for (final year in [now.year - 1, now.year, now.year + 1]) {
+    final date = DateTime(year, month, day);
+    if (date.month != month || date.day != day) continue;
+    if (closest == null ||
+        date.difference(today).abs() < closest.difference(today).abs()) {
+      closest = date;
+    }
+  }
+  return closest;
+}
+
 String formatAiHm(DateTime value) => DateFormat('HH:mm').format(value);
 
 String formatAiTemp(num value) => value < 0 ? '−${value.abs()}°' : '$value°';
