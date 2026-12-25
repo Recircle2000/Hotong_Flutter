@@ -13,6 +13,10 @@ import 'package:hsro/core/utils/env_config.dart';
 class AppCheckService {
   AppCheckService._();
 
+  /// 첫 App Attest 인증은 Apple·Firebase를 차례로 거쳐 몇 초가 걸릴 수 있다.
+  static const Duration _tokenTimeout = Duration(seconds: 10);
+  static const int _warmUpAttempts = 3;
+
   static bool _isActivated = false;
 
   /// Firebase가 초기화된 직후 1회 호출한다. 실패해도 앱 기동을 막지 않는다.
@@ -32,8 +36,23 @@ class AppCheckService {
       );
       await FirebaseAppCheck.instance.setTokenAutoRefreshEnabled(true);
       _isActivated = true;
+      unawaited(_warmUpToken());
     } catch (error) {
       debugPrint('Firebase App Check 초기화 실패: $error');
+    }
+  }
+
+  /// 첫 AI 질문이 토큰 발급을 기다리지 않도록 앱 시작 때 미리 받아 둔다.
+  ///
+  /// iOS SDK는 [initialize]가 프로바이더를 지정하기 전에 기본값(DeviceCheck)으로
+  /// 자동 갱신을 시작한다. 그 요청이 실패하면 함께 묶인 첫 조회도 실패하고
+  /// 다음 자동 갱신은 30초 뒤이므로, 짧은 간격으로 직접 다시 시도한다.
+  static Future<void> _warmUpToken() async {
+    for (var attempt = 1; attempt <= _warmUpAttempts; attempt++) {
+      if (await getToken() != null) return;
+      if (attempt < _warmUpAttempts) {
+        await Future<void>.delayed(Duration(seconds: attempt * 2));
+      }
     }
   }
 
@@ -50,7 +69,7 @@ class AppCheckService {
     try {
       final token = await FirebaseAppCheck.instance
           .getToken(forceRefresh)
-          .timeout(const Duration(seconds: 4));
+          .timeout(_tokenTimeout);
       final trimmed = token?.trim();
       return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
     } catch (error) {
