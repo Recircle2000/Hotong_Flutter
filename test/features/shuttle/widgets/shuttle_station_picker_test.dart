@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/widgets/shuttle_station_picker.dart';
+import 'package:hsro/shared/widgets/scale_button.dart';
 
 void main() {
   final station = ShuttleStation(
@@ -134,7 +135,7 @@ void main() {
 
     final onyangTile = find.ancestor(
       of: find.text('온양온천역'),
-      matching: find.byType(ListTile),
+      matching: find.byType(ScaleButton),
     );
     final regularTrainBadge = find.descendant(
       of: onyangTile,

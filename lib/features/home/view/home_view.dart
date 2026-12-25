@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:hsro/core/services/preferences_service.dart';
 import 'package:hsro/core/utils/platform_utils.dart';
 import 'package:hsro/features/ai/viewmodel/ai_chat_viewmodel.dart';
+import 'package:hsro/features/ai/widgets/ai_aurora_backdrop.dart';
 import 'package:hsro/features/ai/widgets/home_ai_button.dart';
 import 'package:hsro/features/city_bus/view/grouped_bus_view.dart';
 import 'package:hsro/features/home/mixins/home_startup_flow_mixin.dart';
@@ -40,6 +41,7 @@ class _HomeViewState extends State<HomeView>
     WeatherViewModel(settings: _settingsViewModel),
   );
   final AiChatViewModel _aiViewModel = Get.put(AiChatViewModel());
+  final AiAuroraAfterglow _aiAfterglow = AiAuroraAfterglow();
   final PreferencesService _preferencesService = PreferencesService();
   late final Worker _departureWidgetSettingWorker;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -153,6 +155,9 @@ class _HomeViewState extends State<HomeView>
   @override
   Widget build(BuildContext context) {
     final backgroundColor = Theme.of(context).scaffoldBackgroundColor;
+    // 닫힌 호통 AI의 빛이 카드 뒤로 비치도록 면은 맨 아래에 한 번만 칠한다.
+    // 상태바 글자색은 앱바 색에서 정해지므로 색은 두고 투명도만 0으로 한다.
+    final clearBackground = backgroundColor.withValues(alpha: 0);
     // 앱바가 상태바 줄로 올라가면 토글은 날씨와 공지 옆에 세로로 세운다.
     final isInStatusBarRow = StatusBarRowScope.widthOf(context) != null;
 
@@ -180,122 +185,132 @@ class _HomeViewState extends State<HomeView>
 
         return true;
       },
-      child: Scaffold(
-        key: _scaffoldKey,
-        drawer: SettingsView(
-          guideKey: _guideKey,
-          onRequestHomeExperienceTour: startHomeExperienceTourFromGuide,
-        ),
-        backgroundColor: backgroundColor,
-        floatingActionButton: HomeAiButton(viewModel: _aiViewModel),
-        appBar: AppTopBar(
-          backgroundColor: backgroundColor,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          title: const Text(
-            '호통',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          centerTitle: true,
-          leading: IconButton(
-            icon: const Icon(Icons.menu_outlined, size: 24),
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              _scaffoldKey.currentState?.openDrawer();
-            },
-          ),
-          actions: [
-            if (!isInStatusBarRow)
-              HomeCampusToggle(settingsViewModel: _settingsViewModel),
-          ],
-        ),
-        body: SingleChildScrollView(
-          controller: _homeScrollController,
-          physics: const BouncingScrollPhysics(),
-          child: Column(
-            children: [
-              // 캠퍼스 날씨 한 줄과 최신 공지
-              if (isInStatusBarRow)
-                Row(
-                  children: [
-                    Expanded(child: _buildWeatherAndNotice(rightGap: 12)),
-                    HomeCampusToggle(
-                      settingsViewModel: _settingsViewModel,
-                      axis: Axis.vertical,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: backgroundColor),
+          AiAuroraAfterglowLayer(afterglow: _aiAfterglow),
+          Scaffold(
+            key: _scaffoldKey,
+            drawer: SettingsView(
+              guideKey: _guideKey,
+              onRequestHomeExperienceTour: startHomeExperienceTourFromGuide,
+            ),
+            backgroundColor: clearBackground,
+            floatingActionButton: HomeAiButton(
+              viewModel: _aiViewModel,
+              afterglow: _aiAfterglow,
+            ),
+            appBar: AppTopBar(
+              backgroundColor: clearBackground,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+              title: const Text(
+                '호통',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              centerTitle: true,
+              leading: IconButton(
+                icon: const Icon(Icons.menu_outlined, size: 24),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  _scaffoldKey.currentState?.openDrawer();
+                },
+              ),
+              actions: [
+                if (!isInStatusBarRow)
+                  HomeCampusToggle(settingsViewModel: _settingsViewModel),
+              ],
+            ),
+            body: SingleChildScrollView(
+              controller: _homeScrollController,
+              physics: const BouncingScrollPhysics(),
+              child: Column(
+                children: [
+                  // 캠퍼스 날씨 한 줄과 최신 공지
+                  if (isInStatusBarRow)
+                    Row(
+                      children: [
+                        Expanded(child: _buildWeatherAndNotice(rightGap: 12)),
+                        HomeCampusToggle(
+                          settingsViewModel: _settingsViewModel,
+                          axis: Axis.vertical,
+                        ),
+                      ],
+                    )
+                  else
+                    _buildWeatherAndNotice(rightGap: 20),
+                  const SizedBox(height: 16),
+                  Container(
+                    key: _upcomingWidgetKey,
+                    child: Obx(
+                      // 설정에 따라 기본 출발 위젯과 위치 기반 도착 위젯 전환
+                      () => _settingsViewModel
+                              .isLocationBasedDepartureWidgetEnabled.value
+                          ? const UpcomingDeparturesArrivalWidget()
+                          : UpcomingDeparturesWidget(),
                     ),
-                  ],
-                )
-              else
-                _buildWeatherAndNotice(rightGap: 20),
-              const SizedBox(height: 16),
-              Container(
-                key: _upcomingWidgetKey,
-                child: Obx(
-                  // 설정에 따라 기본 출발 위젯과 위치 기반 도착 위젯 전환
-                  () => _settingsViewModel
-                          .isLocationBasedDepartureWidgetEnabled.value
-                      ? const UpcomingDeparturesArrivalWidget()
-                      : UpcomingDeparturesWidget(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              // 교통 메뉴 바로가기 영역
-              HomeTransportMenuSection(
-                sectionKey: _transportMenuGroupKey,
-                settingsViewModel: _settingsViewModel,
-              ),
-              const SizedBox(height: 12),
-              // 플랫폼별 안내 문구와 상세 보기 버튼
-              Obx(
-                () => Padding(
-                  padding: EdgeInsets.only(
-                    bottom: _aiViewModel.isAvailable.value ? 84 : 20,
-                    left: 20,
-                    right: 20,
                   ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          PlatformUtils.shortDisclaimer,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: Colors.grey.shade600,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: () {
-                          HapticFeedback.lightImpact();
-                          PlatformUtils.showPlatformDisclaimerDialog(context);
-                        },
-                        style: TextButton.styleFrom(
-                          minimumSize: Size.zero,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: Text(
-                          '자세히 보기',
-                          style: TextStyle(
-                            fontSize: 11,
-                            // 기본 글자색 + 밑줄로 눌러볼 수 있음을 표시
-                            color: Theme.of(context).colorScheme.onSurface,
-                            decoration: TextDecoration.underline,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 12),
+                  // 교통 메뉴 바로가기 영역
+                  HomeTransportMenuSection(
+                    sectionKey: _transportMenuGroupKey,
+                    settingsViewModel: _settingsViewModel,
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  // 플랫폼별 안내 문구와 상세 보기 버튼
+                  Obx(
+                    () => Padding(
+                      padding: EdgeInsets.only(
+                        bottom: _aiViewModel.isAvailable.value ? 84 : 20,
+                        left: 20,
+                        right: 20,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              PlatformUtils.shortDisclaimer,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.grey.shade600,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              PlatformUtils.showPlatformDisclaimerDialog(context);
+                            },
+                            style: TextButton.styleFrom(
+                              minimumSize: Size.zero,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              '자세히 보기',
+                              style: TextStyle(
+                                fontSize: 11,
+                                // 기본 글자색 + 밑줄로 눌러볼 수 있음을 표시
+                                color: Theme.of(context).colorScheme.onSurface,
+                                decoration: TextDecoration.underline,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
