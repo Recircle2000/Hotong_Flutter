@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hsro/core/repository/app_config_repository.dart';
@@ -1733,6 +1735,200 @@ void main() {
 
     expect(find.textContaining('07:40'), findsWidgets);
     expect(find.textContaining('7시 15분'), findsNothing);
+  });
+
+  testWidgets('열차 카드는 출발역별 열차와 갈아타는 여유·관광열차 안내를 보여 준다', (tester) async {
+    Future<void> show(Map<String, dynamic> map) async {
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: AiInfoCardView(
+                card: parseServerAiInfoCard(map)!,
+                onReverseShuttle: (_) async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    }
+
+    Map<String, dynamic> train(
+      String departure,
+      String arrival, {
+      String destination = '서울',
+      String kind = 'KTX',
+      bool tourist = false,
+      int? left,
+      List<Map<String, String>>? laterStops,
+    }) => {
+      'departureTime': departure,
+      'arrivalTime': arrival,
+      'destination': destination,
+      'kind': kind,
+      'isTourist': tourist,
+      if (left != null) 'minutesLeft': left,
+      if (laterStops != null) 'laterStops': laterStops,
+    };
+
+    await show({
+      'type': 'train',
+      'trainType': '전체',
+      'dateLabel': '오늘 · 12월 28일(월)',
+      'destinations': ['서울', '용산'],
+      'intent': 'next',
+      'stations': [
+        {
+          'station': '천안아산',
+          'trains': [
+            train('17:00', '17:50', left: 30),
+            train(
+              '17:39',
+              '18:16',
+              destination: '용산',
+              laterStops: [
+                {'station': '서울', 'arrivalTime': '18:23'},
+              ],
+              left: 69,
+            ),
+            train('18:12', '18:56', left: 102),
+          ],
+        },
+        {
+          'station': '천안',
+          'trains': [
+            train('18:21', '19:27', destination: '용산', kind: '서해금빛열차', tourist: true),
+          ],
+        },
+      ],
+    });
+    expect(find.text('기차 · 오늘 · 12월 28일(월)'), findsOneWidget);
+    expect(find.text('서울·용산 가는 기차'), findsOneWidget);
+    expect(find.text('천안아산역 출발'), findsOneWidget);
+    expect(find.text('천안역 출발'), findsOneWidget);
+    expect(find.text('서울 17:50 도착'), findsOneWidget);
+    expect(find.text('용산 18:16 도착\n서울 18:23 도착'), findsOneWidget);
+    expect(find.text('30분 뒤'), findsOneWidget);
+    expect(find.textContaining('42분 뒤'), findsNothing);
+    expect(find.text('관광열차'), findsOneWidget);
+    expect(find.textContaining('서해금빛열차는 관광열차라'), findsOneWidget);
+    expect(find.textContaining('코레일+ 앱에서 확인'), findsOneWidget);
+
+    await show({
+      'type': 'train',
+      'trainType': 'KTX',
+      'dateLabel': '내일 · 12월 28일(월)',
+      'destinations': ['서울'],
+      'intent': 'next',
+      'shuttleArrival': '10:13',
+      'transferMinutes': 5,
+      'stations': [
+        {
+          'station': '천안아산',
+          'trains': [train('11:06', '11:49')],
+        },
+      ],
+    });
+    expect(find.text('천안아산 → 서울'), findsOneWidget);
+    expect(find.text('11:49 도착'), findsOneWidget);
+    expect(find.text('KTX'), findsNothing);
+    expect(find.textContaining('10:13에 도착해 5분 여유'), findsOneWidget);
+
+    expect(parseServerAiInfoCard({'type': 'train', 'stations': []}), isNull);
+  });
+
+  testWidgets('열차 카드의 버튼은 기기에 맞는 스토어의 코레일 앱 페이지를 연다', (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final opened = <String>[];
+    var succeeds = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'launch') {
+        opened.add((call.arguments as Map)['url'] as String);
+      }
+      return succeeds;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: Scaffold(
+          body: AiInfoCardView(
+            card: const AiTrainCard(
+              trainType: 'KTX',
+              dateLabel: '오늘 · 12월 28일(월)',
+              destinations: ['서울'],
+              stations: [
+                (
+                  station: '천안아산',
+                  trains: [
+                    AiTrainItem(
+                      departureTime: '17:00',
+                      arrivalTime: '17:50',
+                      destination: '서울',
+                      kind: 'KTX',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            onReverseShuttle: (_) async {},
+          ),
+        ),
+      ),
+    );
+    final button = find.text('스토어에서 코레일+ 열기');
+    await tester.tap(button);
+    await tester.pump();
+    expect(
+      opened.single,
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? contains('id1000558562')
+          : contains('com.korail.talk'),
+    );
+
+    succeeds = false;
+    await tester.tap(button);
+    await tester.pump();
+    expect(find.textContaining('스토어를 열지 못했어요'), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
+
+  testWidgets('서버 AI에 보내는 기차 질문에는 앞 셔틀 카드의 경로를 붙이지 않는다', (tester) async {
+    late final _FakeAiClient client;
+    client = _FakeAiClient(
+      available: true,
+      fakeServerBacked: true,
+      streamFactory: (_, __) => (() async* {
+        client.emitCard(
+          const AiShuttleJourneyCard(
+            origin: '아산캠퍼스',
+            destination: '천안역',
+            dateLabel: '오늘 · 12월 28일(월)',
+            scheduleType: '방학(월-금)',
+            totalCount: 0,
+            journeys: [],
+          ),
+        );
+        yield '답변';
+      })(),
+    );
+    final vm = Get.put(AiChatViewModel(client: client));
+    await tester.pumpWidget(GetMaterialApp(home: AiChatView(viewModel: vm)));
+
+    for (final (question, attached) in [
+      ('셔틀 막차', false),
+      ('서울 가는 기차 언제 있어?', false),
+      ('첫차는 언제야?', true),
+    ]) {
+      await vm.sendMessage(question);
+      await tester.pumpAndSettle();
+      expect(
+        client.receivedPrompts.last.contains('천안역 가는 셔틀'),
+        attached,
+        reason: question,
+      );
+    }
   });
 
   test('detectAiToolDomains는 실시간 도메인을 구분하고 일반 인사·날짜 오인식을 피한다', () {

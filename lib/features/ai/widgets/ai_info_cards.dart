@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:hsro/core/constants/app_links.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
 import 'package:hsro/features/ai/widgets/ai_chat_surface.dart';
@@ -23,6 +25,7 @@ import 'package:hsro/features/weather/widgets/animated_weather_icon.dart';
 import 'package:hsro/features/weather/widgets/weather_hourly_card.dart';
 import 'package:intl/intl.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class AiInfoCardView extends StatelessWidget {
   const AiInfoCardView({
@@ -51,6 +54,7 @@ class AiInfoCardView extends StatelessWidget {
       ),
       AiCityBusCard c => _CityBusCardWidget(card: c),
       AiSubwayCard c => _SubwayCardWidget(card: c),
+      AiTrainCard c => _TrainCardWidget(card: c),
       AiWeatherCard c => _WeatherCardWidget(card: c),
       AiNoticesCard c => _NoticesCardWidget(card: c),
       AiShuttleStationsCard c => _ShuttleStationsCardWidget(card: c),
@@ -69,6 +73,9 @@ Color _busColor(BuildContext context) =>
     _isDark(context) ? const Color(0xFF6BB5FF) : const Color(0xFF1A7FDB);
 Color _subwayColor(BuildContext context) =>
     _isDark(context) ? const Color(0xFF7FA9FF) : const Color(0xFF0052A4);
+
+Color _trainColor(BuildContext context) =>
+    _isDark(context) ? const Color(0xFF5CCDBB) : const Color(0xFF0B7568);
 
 class _CardShell extends StatelessWidget {
   const _CardShell({
@@ -330,7 +337,7 @@ class _TransitRow extends StatelessWidget {
         Flexible(
           child: Text(
             label!,
-            maxLines: 1,
+            maxLines: '\n'.allMatches(label!).length + 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 15,
@@ -1167,6 +1174,140 @@ class _SubwayCardWidget extends StatelessWidget {
             ],
         ],
       ),
+    );
+  }
+}
+
+class _TrainCardWidget extends StatelessWidget {
+  const _TrainCardWidget({required this.card});
+
+  final AiTrainCard card;
+
+  @override
+  Widget build(BuildContext context) {
+    final titleColor = UpcomingDepartureColors.title(context);
+    final isKtxOnly = card.trainType == 'KTX';
+    final condition = switch (card.intent) {
+      ShuttleQueryIntent.first => '첫차',
+      ShuttleQueryIntent.last => '막차',
+      _ when card.arriveBy != null => '${card.arriveBy}까지 도착',
+      _ when card.afterTime != null => '${card.afterTime} 이후',
+      _ => null,
+    };
+    final tourist = card.stations
+        .expand((s) => s.trains)
+        .where((t) => t.isTourist)
+        .firstOrNull;
+    final notes = [
+      if (card.shuttleArrival != null)
+        '셔틀이 ${card.shuttleArrival}에 도착해 ${card.transferMinutes ?? 5}분 여유를 뒀어요.',
+      if (tourist != null) '${tourist.kind}는 관광열차라 요금이 다를 수 있어요.',
+      '요금·지연·남은 좌석은 코레일+ 앱에서 확인해 주세요.',
+    ];
+
+    return _CardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _CardHeader(
+            icon: PhosphorIconsRegular.train,
+            color: _trainColor(context),
+            label: [
+              card.trainType == '전체' ? '기차' : card.trainType,
+              card.dateLabel,
+              if (condition != null) condition,
+            ].join(' · '),
+            trailing: const SizedBox.shrink(),
+          ),
+          const SizedBox(height: 4),
+          _CardTitle(
+            card.stations.length == 1
+                ? '${card.stations.single.station} → ${card.destinations.join('·')}'
+                : '${card.destinations.join('·')} 가는 기차',
+          ),
+          const SizedBox(height: 12),
+          for (final (s, group) in card.stations.indexed) ...[
+            if (s > 0) const SizedBox(height: 14),
+            if (card.stations.length > 1) ...[
+              Text(
+                '${group.station}역 출발',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: UpcomingDepartureColors.muted(context),
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+            for (final (i, train) in group.trains.indexed) ...[
+              if (i > 0) const SizedBox(height: 10),
+              _TransitRow(
+                lead: train.departureTime,
+                label: card.destinations.length == 1
+                    ? '${train.arrivalTime} 도착'
+                    : [
+                        '${train.destination} ${train.arrivalTime} 도착',
+                        for (final stop in train.laterStops)
+                          '${stop.station} ${stop.arrivalTime} 도착',
+                      ].join('\n'),
+                badge: train.isTourist
+                    ? const _MiniBadge(label: '관광열차', isAlert: true)
+                    : isKtxOnly
+                    ? null
+                    : _MiniBadge(label: train.kind),
+                // 한 시간이 넘으면 글이 길어져 도착 시각을 가린다.
+                trailing: (train.minutesLeft ?? 60) < 60
+                    ? _leftLabel(train.minutesLeft)
+                    : null,
+                trailingColor: i == 0 ? titleColor : null,
+              ),
+            ],
+          ],
+          _CardFooter(notes.join('\n')),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: () => _openKorailApp(context),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: titleColor,
+                side: BorderSide(
+                  color: UpcomingDepartureColors.hairline(context),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text(
+                '스토어에서 코레일+ 열기',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openKorailApp(BuildContext context) async {
+    final url = defaultTargetPlatform == TargetPlatform.iOS
+        ? korailAppStoreUrl
+        : korailPlayStoreUrl;
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      );
+    } on PlatformException {
+      // 열 수 있는 앱이 없으면 아래에서 알린다.
+    }
+    if (opened || !context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('스토어를 열지 못했어요. 코레일+ 앱을 직접 열어 주세요.')),
     );
   }
 }

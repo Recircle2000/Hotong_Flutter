@@ -248,6 +248,58 @@ class AiSubwayCard extends AiInfoCard {
   final List<AiSubwayRealtimeItem> realtimeArrivals;
 }
 
+class AiTrainItem {
+  const AiTrainItem({
+    required this.departureTime,
+    required this.arrivalTime,
+    required this.destination,
+    required this.kind,
+    this.isTourist = false,
+    this.minutesLeft,
+    this.laterStops = const [],
+  });
+
+  final String departureTime;
+  final String arrivalTime;
+  final String destination;
+
+  /// 용산에 섰다가 서울까지 가는 열차처럼, 물어본 도착역 중 [destination] 다음에 서는 역.
+  final List<({String station, String arrivalTime})> laterStops;
+
+  /// KTX, 무궁화호처럼 표에 적는 열차 종류. 관광열차는 열차 이름이다.
+  final String kind;
+  final bool isTourist;
+  final int? minutesLeft;
+}
+
+/// KTX·일반열차 시간표. 출발역을 말하지 않으면 천안아산역과 천안역을 함께 보여 준다.
+class AiTrainCard extends AiInfoCard {
+  const AiTrainCard({
+    required this.trainType,
+    required this.dateLabel,
+    required this.destinations,
+    required this.stations,
+    this.afterTime,
+    this.arriveBy,
+    this.intent = ShuttleQueryIntent.next,
+    this.shuttleArrival,
+    this.transferMinutes,
+  });
+
+  /// KTX, 일반열차, 전체 중 하나.
+  final String trainType;
+  final String dateLabel;
+  final List<String> destinations;
+  final List<({String station, List<AiTrainItem> trains})> stations;
+  final String? afterTime;
+  final String? arriveBy;
+  final ShuttleQueryIntent intent;
+
+  /// 셔틀에서 갈아타는 질문이면 셔틀이 역에 닿는 시각과 갈아타는 데 둔 여유.
+  final String? shuttleArrival;
+  final int? transferMinutes;
+}
+
 class AiWeatherHourlyItem {
   const AiWeatherHourlyItem({
     required this.time,
@@ -415,6 +467,7 @@ String aiCardSlotName(AiInfoCard card) {
     AiShuttleStationsCard() => 'shuttle_stations',
     AiCityBusCard() => 'city_bus',
     AiSubwayCard() => 'subway',
+    AiTrainCard() => 'train',
     AiWeatherCard() => 'weather',
     AiNoticesCard() => 'notices',
     AiTaxiPartyCard() => 'taxi_party',
@@ -432,6 +485,8 @@ String aiCardIdentityKey(AiInfoCard card) {
     AiCityBusCard() =>
       'city_bus:${card.campus}:${card.destinationFilter ?? ''}:${card.isHeadingToCampus}:${card.referenceStopName ?? ''}',
     AiSubwayCard() => 'subway:${card.stationName}:${card.dayType}',
+    AiTrainCard() =>
+      'train:${card.stations.map((s) => s.station).join(',')}:${card.destinations.join(',')}:${card.dateLabel}',
     AiWeatherCard() => 'weather:${card.campus}:${card.targetLabel ?? ''}',
     AiNoticesCard() => 'notices:${card.keyword ?? ''}',
     AiShuttleStationsCard() => 'shuttle_stations:${card.query ?? 'all'}',

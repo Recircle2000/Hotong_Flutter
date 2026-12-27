@@ -1285,6 +1285,20 @@ class AiChatViewModel extends GetxController {
               .join(', ');
           return '지하철 ${c.stationName}역(${c.dayType}): ${dirs.isEmpty ? '없음' : dirs}';
         }(),
+      final AiTrainCard c => () {
+          final trains = c.stations
+              .map((s) {
+                final first = s.trains.first;
+                final arrivals = [
+                  '${first.arrivalTime} ${first.destination}',
+                  for (final stop in first.laterStops)
+                    '${stop.arrivalTime} ${stop.station}',
+                ].join(', ');
+                return '${s.station}역 ${first.departureTime}→$arrivals(${first.kind})';
+              })
+              .join(', ');
+          return '열차 ${c.destinations.join('·')} 방면(${c.dateLabel}): $trains';
+        }(),
       final AiWeatherCard c => () {
           final label = c.targetLabel ?? '현재';
           final temp = c.temperature != null
@@ -1381,9 +1395,9 @@ class AiChatViewModel extends GetxController {
     ).hasMatch(text.toLowerCase());
   }
 
-  bool _asksTaxi(String text) {
+  bool _asksTaxiOrTrain(String text) {
     final lower = text.toLowerCase();
-    return lower.contains('택시') &&
+    return RegExp(r'택시|기차|열차|ktx|srt|itx|무궁화|새마을|코레일').hasMatch(lower) &&
         !RegExp(r'지하철|1호선|전철').hasMatch(lower);
   }
 
@@ -2174,7 +2188,7 @@ class AiChatViewModel extends GetxController {
     }
 
     // 앱이 직접 답한 직후에는 그보다 오래된 카드의 경로를 이어받지 않는다. 서버 AI가 기록을 보고 잇는다.
-    // 택시팟 질문에도 셔틀·버스 카드의 조건을 붙이지 않는다.
+    // 택시팟·기차 질문에도 셔틀·버스 카드의 조건을 붙이지 않는다.
     final lastAnswer = messages.reversed
         .where((m) => m.role == AiMessageRole.assistant && !m.isError)
         .firstOrNull;
@@ -2184,7 +2198,7 @@ class AiChatViewModel extends GetxController {
         (displayText == null &&
             matchedSuggestion == null &&
             !followsLocalAnswer &&
-            !(_client.isServerBacked && _asksTaxi(text)))
+            !(_client.isServerBacked && _asksTaxiOrTrain(text)))
         ? _buildInheritedRouteHint(text, recentCards)
         : null;
     final locationRewrite =

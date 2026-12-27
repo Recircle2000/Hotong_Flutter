@@ -508,6 +508,7 @@ String formatInfoCardAnswer(AiInfoCard card) {
     AiShuttleDeparturesCard() => formatShuttleDeparturesAnswer(card),
     AiCityBusCard() => formatCityBusAnswer(card),
     AiSubwayCard() => formatSubwayAnswer(card),
+    AiTrainCard() => '열차 시간표를 아래 카드에서 확인해 보세요.',
     AiWeatherCard() => formatWeatherAnswer(card),
     AiNoticesCard() => formatNoticesAnswer(card),
     AiShuttleStationsCard() =>

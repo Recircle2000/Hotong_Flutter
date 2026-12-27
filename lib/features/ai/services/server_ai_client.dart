@@ -165,6 +165,51 @@ AiInfoCard? parseServerAiInfoCard(Map<String, dynamic> map) {
         realtimeArrivals: realtimeArrivals,
       );
 
+    case 'train':
+      final rawStations = (map['stations'] as List?) ?? const [];
+      final stations = rawStations
+          .whereType<Map>()
+          .map((s) {
+            final rawTrains = (s['trains'] as List?) ?? const [];
+            return (
+              station: s['station']?.toString() ?? '',
+              trains: rawTrains.whereType<Map>().map((t) {
+                return AiTrainItem(
+                  departureTime: t['departureTime']?.toString() ?? '',
+                  arrivalTime: t['arrivalTime']?.toString() ?? '',
+                  destination: t['destination']?.toString() ?? '',
+                  kind: t['kind']?.toString() ?? '',
+                  isTourist: t['isTourist'] == true,
+                  minutesLeft: (t['minutesLeft'] as num?)?.toInt(),
+                  laterStops: ((t['laterStops'] as List?) ?? const [])
+                      .whereType<Map>()
+                      .map(
+                        (stop) => (
+                          station: stop['station']?.toString() ?? '',
+                          arrivalTime: stop['arrivalTime']?.toString() ?? '',
+                        ),
+                      )
+                      .toList(),
+                );
+              }).toList(),
+            );
+          })
+          .where((s) => s.trains.isNotEmpty)
+          .toList();
+      if (stations.isEmpty) return null;
+      final rawDestinations = (map['destinations'] as List?) ?? const [];
+      return AiTrainCard(
+        trainType: map['trainType']?.toString() ?? '전체',
+        dateLabel: map['dateLabel']?.toString() ?? '',
+        destinations: rawDestinations.map((d) => d.toString()).toList(),
+        stations: stations,
+        afterTime: map['afterTime']?.toString(),
+        arriveBy: map['arriveBy']?.toString(),
+        intent: _parseIntent(map['intent']?.toString()),
+        shuttleArrival: map['shuttleArrival']?.toString(),
+        transferMinutes: (map['transferMinutes'] as num?)?.toInt(),
+      );
+
     case 'weather':
       final rawHourly = (map['hourlyItems'] as List?) ?? const [];
       final hourlyItems = rawHourly.whereType<Map>().map((h) {
