@@ -105,26 +105,31 @@ class _Title extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '호통 AI',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w600,
-                  color: UpcomingDepartureColors.title(context),
+          // 버튼에 밀려 자리가 모자랄 때만 줄어든다.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '호통 AI',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: UpcomingDepartureColors.title(context),
+                  ),
                 ),
-              ),
-              if (showCaret) ...[
-                const SizedBox(width: 4),
-                Icon(
-                  PhosphorIconsRegular.caretDown,
-                  size: 13,
-                  color: UpcomingDepartureColors.secondary(context),
-                ),
+                if (showCaret) ...[
+                  const SizedBox(width: 4),
+                  Icon(
+                    PhosphorIconsRegular.caretDown,
+                    size: 13,
+                    color: UpcomingDepartureColors.secondary(context),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
           AnimatedSwitcher(
             duration: MediaQuery.disableAnimationsOf(context)
@@ -150,6 +155,8 @@ class _Title extends StatelessWidget {
             child: Text(
               subtitle,
               key: ValueKey(subtitle),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w500,

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hsro/core/repository/app_config_repository.dart';
 import 'package:hsro/core/services/app_check_service.dart';
+import 'package:hsro/core/utils/status_bar_space.dart';
 import 'package:hsro/features/ai/widgets/ai_quota_counter.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
@@ -32,6 +33,7 @@ import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/repository/shuttle_repository.dart';
 import 'package:hsro/features/subway/models/subway_schedule_model.dart';
 import 'package:hsro/features/subway/repository/subway_repository.dart';
+import 'package:hsro/shared/widgets/app_top_bar.dart';
 
 class _FakeAiClient extends HsroAiClient {
   _FakeAiClient({
@@ -385,7 +387,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('호통 AI'), findsNothing);
     expect(tester.getSize(find.byType(HomeAiButton)), Size.zero);
   });
 
@@ -407,9 +408,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('호통 AI'), findsOneWidget);
+    // 글자 없이 아이콘만 있지만 화면 낭독기에는 이름을 알려준다.
+    expect(find.text('호통 AI'), findsNothing);
+    expect(find.bySemanticsLabel('호통 AI 열기'), findsOneWidget);
+    expect(tester.getSize(find.byType(HomeAiButton)), const Size.square(48));
 
-    await tester.tap(find.text('호통 AI'));
+    await tester.tap(find.byType(HomeAiButton));
     await tester.pumpAndSettle();
     expect(find.byType(AiChatView), findsOneWidget);
 
@@ -454,6 +458,105 @@ void main() {
     expect(client.resetCount, 1);
     // 대화를 지우면 인사 화면으로 돌아간다.
     expect(find.text('무엇을 도와드릴까요?'), findsOneWidget);
+  });
+
+  testWidgets('접은 iPhone Duo의 좁은 앱바에서도 제목이 버튼과 겹치지 않는다', (tester) async {
+    addTearDown(tester.view.reset);
+    addTearDown(() => StatusBarSpace.leading.value = 0);
+    tester.view.devicePixelRatio = 1;
+    final client =
+        _FakeAiClient(
+            available: true,
+            fakeServerBacked: true,
+            streamFactory: (_, __) => Stream.value('답변'),
+          )
+          ..fakeQuota = const AiDailyQuota(
+            dailyLimit: 50,
+            dailyUsed: 1,
+            dailyRemaining: 49,
+          );
+    final vm = Get.put(AiChatViewModel(client: client));
+
+    // (화면 크기, 상태바 왼쪽 빈 폭, 글자 배율, 버튼 폭)
+    for (final (size, space, scale, buttonWidth) in [
+      (const Size(466, 678), 266.0, 1.0, 40.0),
+      (const Size(466, 678), 266.0, 1.4, 40.0),
+      (const Size(393, 852), 0.0, 1.0, 48.0),
+    ]) {
+      tester.view.physicalSize = size;
+      StatusBarSpace.leading.value = space;
+      await tester.pumpWidget(
+        GetMaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(scale)),
+            child: StatusBarRowScope(child: child!),
+          ),
+          home: AiChatView(viewModel: vm),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (vm.messages.isEmpty) {
+        await vm.sendMessage('안녕');
+        await tester.pumpAndSettle();
+      }
+      final reason = '$size 배율 $scale';
+      expect(tester.takeException(), isNull, reason: reason);
+      final title = tester.getRect(find.text('호통 AI'));
+      final pin = tester.getRect(
+        find.ancestor(
+          of: find.byTooltip('디버그 위치 설정'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      final trash = tester.getRect(
+        find.ancestor(
+          of: find.byTooltip('대화 지우기'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(title.width, greaterThan(0), reason: reason);
+      expect(title.right, lessThanOrEqualTo(pin.left), reason: reason);
+      expect(pin.width, buttonWidth, reason: reason);
+      expect(
+        trash.right,
+        lessThanOrEqualTo(space == 0 ? size.width : space),
+        reason: reason,
+      );
+    }
+  });
+
+  testWidgets('입력창 밖을 누르면 키보드가 내려가고 보내기 버튼은 그대로 둔다', (tester) async {
+    final client = _FakeAiClient(
+      available: true,
+      streamFactory: (_, __) => Stream.value('답변'),
+    );
+    final vm = Get.put(AiChatViewModel(client: client));
+    await tester.pumpWidget(GetMaterialApp(home: AiChatView(viewModel: vm)));
+    await tester.pumpAndSettle();
+    bool keyboardShown() => tester.testTextInput.isVisible;
+
+    // 빈 화면을 누르면 내려가고, 쓰던 글은 남는다.
+    await tester.enterText(find.byType(TextField), '안녕');
+    await tester.pump();
+    expect(keyboardShown(), isTrue);
+    await tester.tapAt(const Offset(200, 200));
+    await tester.pumpAndSettle();
+    expect(keyboardShown(), isFalse);
+    expect(find.text('안녕'), findsOneWidget);
+
+    // 보내기 버튼을 누르면 키보드는 그대로이고 질문이 전송된다.
+    await tester.showKeyboard(find.byType(TextField));
+    await tester.tap(find.byTooltip('보내기'));
+    await tester.pumpAndSettle();
+    expect(vm.messages.first.text, '안녕');
+    expect(keyboardShown(), isTrue);
+
+    // 대화가 있는 화면을 눌러도 내려간다.
+    await tester.tapAt(const Offset(200, 300));
+    await tester.pumpAndSettle();
+    expect(keyboardShown(), isFalse);
   });
 
   testWidgets('생성 중 중지 버튼을 누르면 네이티브 stopGeneration을 호출한다', (tester) async {

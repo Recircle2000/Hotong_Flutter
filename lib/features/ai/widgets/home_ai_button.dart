@@ -25,7 +25,6 @@ class HomeAiButton extends StatelessWidget {
 
       final isDark = Theme.of(context).brightness == Brightness.dark;
       final bg = UpcomingDepartureColors.title(context);
-      final fg = isDark ? const Color(0xFF16181D) : Colors.white;
 
       return Semantics(
         button: true,
@@ -38,28 +37,15 @@ class HomeAiButton extends StatelessWidget {
             );
           },
           child: Container(
+            width: 48,
             height: 48,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            alignment: Alignment.center,
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // 버튼 바탕은 화면 테마와 반대라 로고 색도 반대로 고른다.
-                HotongAiLogo(size: 22, animated: false, onDark: !isDark),
-                const SizedBox(width: 8),
-                Text(
-                  '호통 AI',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
-                  ),
-                ),
-              ],
-            ),
+            // 버튼 바탕은 화면 테마와 반대라 로고 색도 반대로 고른다.
+            child: HotongAiLogo(size: 26, animated: false, onDark: !isDark),
           ),
         ),
       );

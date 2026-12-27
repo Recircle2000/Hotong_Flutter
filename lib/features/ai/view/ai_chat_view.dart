@@ -236,6 +236,16 @@ class _AiChatViewState extends State<AiChatView> with TickerProviderStateMixin {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final titleColor = UpcomingDepartureColors.title(context);
+    // 접은 iPhone Duo처럼 상태바 옆 좁은 자리에 놓이면 버튼 폭을 줄여 제목 자리를 남긴다.
+    final barWidth = StatusBarRowScope.widthOf(context);
+    final isNarrowBar = barWidth != null && barWidth < 340;
+    final actionStyle = isNarrowBar
+        ? IconButton.styleFrom(
+            minimumSize: const Size(40, 48),
+            padding: EdgeInsets.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          )
+        : null;
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -259,6 +269,7 @@ class _AiChatViewState extends State<AiChatView> with TickerProviderStateMixin {
               systemOverlayStyle: isDark
                   ? SystemUiOverlayStyle.light
                   : SystemUiOverlayStyle.dark,
+              leadingWidth: isNarrowBar ? 44 : null,
               leading: IconButton(
                 icon: Icon(
                   PhosphorIconsRegular.caretLeft,
@@ -274,6 +285,7 @@ class _AiChatViewState extends State<AiChatView> with TickerProviderStateMixin {
                     final hasMock =
                         widget.viewModel.debugLocationLabel.value != null;
                     return IconButton(
+                      style: actionStyle,
                       tooltip: '디버그 위치 설정',
                       icon: Icon(
                         hasMock
@@ -299,6 +311,7 @@ class _AiChatViewState extends State<AiChatView> with TickerProviderStateMixin {
                   () => widget.viewModel.messages.isEmpty
                       ? const SizedBox.shrink()
                       : IconButton(
+                          style: actionStyle,
                           tooltip: '대화 지우기',
                           icon: Icon(
                             PhosphorIconsRegular.trash,
@@ -472,14 +485,17 @@ class _AiChatViewState extends State<AiChatView> with TickerProviderStateMixin {
                   begin: 2.7,
                   end: 3.2,
                   rise: 46,
-                  child: _InputBar(
-                    controller: _inputController,
-                    viewModel: widget.viewModel,
-                    onSubmit: _submit,
-                    onStop: () {
-                      HapticFeedback.lightImpact();
-                      widget.viewModel.stopGeneration();
-                    },
+                  // 보내기·중지 버튼은 입력창의 일부로 보아 눌러도 키보드를 내리지 않는다.
+                  child: TextFieldTapRegion(
+                    child: _InputBar(
+                      controller: _inputController,
+                      viewModel: widget.viewModel,
+                      onSubmit: _submit,
+                      onStop: () {
+                        HapticFeedback.lightImpact();
+                        widget.viewModel.stopGeneration();
+                      },
+                    ),
                   ),
                 ),
               ],
@@ -1202,6 +1218,8 @@ class _InputBar extends StatelessWidget {
                         );
                       },
                   textInputAction: TextInputAction.send,
+                  onTapOutside: (_) =>
+                      FocusManager.instance.primaryFocus?.unfocus(),
                   onSubmitted: (_) => onSubmit(),
                   style: TextStyle(fontSize: 15, color: titleColor),
                   decoration: InputDecoration(
