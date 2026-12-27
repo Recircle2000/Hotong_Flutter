@@ -330,6 +330,9 @@ class _FakeShuttleRepository extends ShuttleRepository {
 }
 
 class _FakeSubwayRepository extends SubwayRepository {
+  _FakeSubwayRepository({this.departureTimes = const ['06:45:00']});
+
+  final List<String> departureTimes;
   final List<String> requestedStations = [];
 
   @override
@@ -343,12 +346,13 @@ class _FakeSubwayRepository extends SubwayRepository {
       stationName: stationName,
       timetable: {
         '상행': [
-          SubwayScheduleItem(
-            trainNo: 'K101',
-            arrivalStation: '청량리',
-            departureTime: '06:45:00',
-            isExpress: false,
-          ),
+          for (final time in departureTimes)
+            SubwayScheduleItem(
+              trainNo: 'K101',
+              arrivalStation: '청량리',
+              departureTime: time,
+              isExpress: false,
+            ),
         ],
       },
     );
@@ -1426,6 +1430,64 @@ void main() {
     expect(suggestions.map((s) => s.label).toList(), ['아산역 (천안아산)', '천안역']);
   });
 
+  test('get_subway는 자정을 넘긴 열차를 그날 운행의 막차로 본다', () async {
+    var now = DateTime(2026, 12, 21, 14);
+    final cards = <AiInfoCard>[];
+    final tool = buildHsroAiTools(
+      subwayRepository: _FakeSubwayRepository(
+        departureTimes: const ['00:01:00', '05:16:00', '18:00:00', '23:33:00'],
+      ),
+      nowProvider: () => now,
+      onCard: cards.add,
+    ).firstWhere((t) => t.name == 'get_subway');
+
+    Future<List<AiSubwayTrainItem>> trains(
+      DateTime at, [
+      Map<String, dynamic> args = const {},
+    ]) async {
+      now = at;
+      cards.clear();
+      await tool.onCall({'stationName': '아산', ...args});
+      return (cards.single as AiSubwayCard).trainsByDirection['상행']!;
+    }
+
+    List<String> times(List<AiSubwayTrainItem> items) =>
+        items.map((t) => t.departureTime).toList();
+
+    final afternoon = DateTime(2026, 12, 21, 14);
+    expect(times(await trains(afternoon)), ['18:00', '23:33', '00:01']);
+    // 시간을 말하지 않았을 때 모델이 채운 00:00은 지금 이후로 본다.
+    expect(times(await trains(afternoon, {'afterTime': '00:00'})), [
+      '18:00',
+      '23:33',
+      '00:01',
+    ]);
+    expect(times(await trains(afternoon, {'afterTime': '22:00'})), [
+      '23:33',
+      '00:01',
+    ]);
+    expect(
+      times(
+        await trains(afternoon, {'afterTime': '17:00', 'beforeTime': '23:40'}),
+      ),
+      ['18:00', '23:33'],
+    );
+
+    // 막차 전 밤에는 곧 올 열차로 보여 준다.
+    final night = await trains(DateTime(2026, 12, 21, 23, 50));
+    expect(times(night), ['00:01']);
+    expect(night.single.minutesLeft, 11);
+
+    // 자정 직후에는 오늘 새벽 열차가 먼저 나온다.
+    expect(times(await trains(DateTime(2026, 12, 22))), [
+      '00:01',
+      '05:16',
+      '18:00',
+      '23:33',
+    ]);
+    expect(times(await trains(DateTime(2026, 12, 22, 0, 30))).first, '05:16');
+  });
+
   testWidgets('정보 카드는 답변 텍스트 정리가 끝난 뒤에야 화면에 표시된다', (tester) async {
     final controller = StreamController<String>();
     late final _FakeAiClient client;
@@ -1735,6 +1797,98 @@ void main() {
 
     expect(find.textContaining('07:40'), findsWidgets);
     expect(find.textContaining('7시 15분'), findsNothing);
+  });
+
+  testWidgets('서버 답은 카드에 없는 열차 시각이 있어도 그대로 보여 주고, 기기 내 AI로 전환되면 검사한다', (
+    tester,
+  ) async {
+    const answer = '10:00 셔틀을 타면 10:13에 도착하고, 11:06 KTX를 탈 수 있어요.';
+    late final _FakeAiClient client;
+    client = _FakeAiClient(
+      available: true,
+      fakeServerBacked: true,
+      streamFactory: (prompt, onStep) => (() async* {
+        if (prompt.contains('전환')) {
+          onStep?.call(
+            const AiThoughtStep(
+              id: 'server_fallback',
+              label: '기기 내 AI로 전환',
+              status: AiThoughtStatus.done,
+            ),
+          );
+        }
+        client.emitCard(
+          const AiShuttleJourneyCard(
+            origin: '아산캠퍼스',
+            destination: '천안아산역',
+            dateLabel: '내일 · 12월 28일(월)',
+            scheduleType: '방학(월-금)',
+            totalCount: 11,
+            journeys: [
+              AiShuttleJourneyItem(
+                departureTime: '10:00',
+                arrivalTime: '10:13',
+                routeName: '아캠 → 천캠',
+                durationMinutes: 13,
+              ),
+            ],
+          ),
+        );
+        yield answer;
+      })(),
+    );
+    final vm = Get.put(AiChatViewModel(client: client));
+    await tester.pumpWidget(GetMaterialApp(home: AiChatView(viewModel: vm)));
+
+    await vm.sendMessage('내일 10시 셔틀 타면 몇 시 KTX 탈 수 있어?');
+    await tester.pumpAndSettle();
+    expect(vm.messages.last.text, answer);
+
+    await vm.sendMessage('내일 10시 셔틀 타면 몇 시 KTX 탈 수 있어? 전환');
+    await tester.pumpAndSettle();
+    expect(vm.messages.last.text, isNot(contains('11:06')));
+    expect(vm.messages.last.text, contains('10:00'));
+  });
+
+  testWidgets('서버가 이해한 조건이 생각 과정의 첫 단계에 남는다', (tester) async {
+    const understood = '셔틀 · 내일 · 아산캠퍼스 → 천안역 · 막차';
+    final client = _FakeAiClient(
+      available: true,
+      fakeServerBacked: true,
+      streamFactory: (prompt, onStep) => (() async* {
+        onStep?.call(
+          const AiThoughtStep(
+            id: 'analyze_intent',
+            label: '질문 의도 파악 완료',
+            detail: understood,
+            elapsed: Duration(milliseconds: 420),
+            status: AiThoughtStatus.done,
+          ),
+        );
+        for (final status in [AiThoughtStatus.running, AiThoughtStatus.done]) {
+          onStep?.call(
+            AiThoughtStep(
+              id: 'tool_1',
+              label: '셔틀 시간표 확인',
+              status: status,
+              isTool: true,
+            ),
+          );
+        }
+        yield '내일 막차는 18:30에 출발해요.';
+      })(),
+    );
+    final vm = Get.put(AiChatViewModel(client: client));
+    await tester.pumpWidget(GetMaterialApp(home: AiChatView(viewModel: vm)));
+
+    await vm.sendMessage('막차는?');
+    await tester.pumpAndSettle();
+
+    final steps = vm.messages.last.steps;
+    expect(steps.map((s) => s.id).take(2), ['analyze_intent', 'tool_1']);
+    expect(steps.first.detail, understood);
+    expect(steps.first.elapsed, const Duration(milliseconds: 420));
+    expect(steps.every((s) => s.status == AiThoughtStatus.done), isTrue);
   });
 
   testWidgets('열차 카드는 출발역별 열차와 갈아타는 여유·관광열차 안내를 보여 준다', (tester) async {

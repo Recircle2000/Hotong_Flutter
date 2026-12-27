@@ -13,6 +13,16 @@ import 'package:hsro/features/weather/repository/weather_repository.dart';
 import 'package:hsro/features/weather/viewmodel/weather_viewmodel.dart';
 import 'package:intl/intl.dart';
 
+/// 자정을 넘긴 시각(00:01 등)은 그날 운행의 맨 끝(막차)으로 본다.
+/// 지금이 새벽이면 곧 올 열차이므로 그대로 둔다.
+DateTime? _inSubwayServiceDay(DateTime? dt, DateTime now) {
+  const dayStartHour = 4;
+  if (dt == null || dt.hour >= dayStartHour || now.hour < dayStartHour) {
+    return dt;
+  }
+  return DateTime(dt.year, dt.month, dt.day + 1, dt.hour, dt.minute, dt.second);
+}
+
 LocalAiTool buildSubwayTool({
   required SubwayRepository subwayRepo,
   required DateTime Function() nowFn,
@@ -69,7 +79,9 @@ LocalAiTool buildSubwayTool({
           ? rawDayType!
           : (now.weekday >= DateTime.saturday ? '주말' : '평일');
       final rawDirection = argString(arguments, 'direction') ?? '';
-      final afterStr = argString(arguments, 'afterTime');
+      final rawAfter = argString(arguments, 'afterTime');
+      // 시간을 말하지 않았을 때 모델이 00:00을 채우기도 해서 '시간 없음'으로 본다.
+      final afterStr = rawAfter?.trim() == '00:00' ? null : rawAfter;
       final beforeStr = argString(arguments, 'beforeTime');
 
       final wantUp =
@@ -114,8 +126,10 @@ LocalAiTool buildSubwayTool({
             };
           }
           final schedule = await subwayRepo.fetchSchedule(station, dayType);
-          final afterDt = parseKoreanClock(now, afterStr);
-          final beforeDt = parseKoreanClock(now, beforeStr);
+          DateTime? parseClock(String? raw) =>
+              _inSubwayServiceDay(parseKoreanClock(now, raw), now);
+          final afterDt = parseClock(afterStr);
+          final beforeDt = parseClock(beforeStr);
           final directions = <String, List<Map<String, dynamic>>>{};
 
           schedule.timetable.forEach((direction, items) {
@@ -127,7 +141,7 @@ LocalAiTool buildSubwayTool({
 
             final upcoming = <({DateTime dt, Map<String, dynamic> map})>[];
             for (final item in items) {
-              final dt = parseKoreanClock(now, item.departureTime);
+              final dt = parseClock(item.departureTime);
               if (dt == null) continue;
               if (afterDt != null) {
                 if (dt.isBefore(afterDt)) continue;

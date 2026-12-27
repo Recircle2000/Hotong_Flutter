@@ -1945,6 +1945,12 @@ class AiChatViewModel extends GetxController {
     return true;
   }
 
+  /// 답변 도중 기기 내 AI로 전환했다면 서버 답으로 보지 않는다.
+  bool _answeredByServer(String assistantId) =>
+      _client.isServerBacked &&
+      !(_findMessage(assistantId)?.steps.any((s) => s.id == 'server_fallback') ??
+          false);
+
   Future<void> _finalizeAssistantTurn({
     required String assistantId,
     required String userMessageId,
@@ -1987,7 +1993,9 @@ class AiChatViewModel extends GetxController {
     // 스트리밍으로 이미 보여 준 본문을 서버가 검증 후 고쳤다면 고친 본문으로 바꾼다.
     final serverCorrectedText = _client.consumeCorrectedText();
     final rawText = serverCorrectedText ?? rawBufferText;
-    final verification = _pendingCards.isNotEmpty
+    // 서버 답은 카드가 없는 조회 결과(열차 등)까지 아는 서버가 이미 검사했다.
+    // 카드만 아는 앱이 다시 검사하면 맞는 시각을 지우므로 온디바이스 답만 검사한다.
+    final verification = _pendingCards.isNotEmpty && !_answeredByServer(assistantId)
         ? verifyAnswerAgainstCards(
             modelText: rawText,
             cards: _pendingCards,
@@ -2426,11 +2434,8 @@ class AiChatViewModel extends GetxController {
         return;
       }
 
-      final fellBackToOnDevice =
-          _findMessage(assistantId)?.steps.any((s) => s.id == 'server_fallback') ??
-          false;
       final missingToolCall =
-          (!_client.isServerBacked || fellBackToOnDevice) &&
+          !_answeredByServer(assistantId) &&
           requiredDomains.isNotEmpty &&
           !_hasToolCallInTurn &&
           _pendingCards.isEmpty &&
