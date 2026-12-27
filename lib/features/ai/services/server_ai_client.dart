@@ -12,6 +12,7 @@ import 'package:hsro/features/ai/services/ai_service.dart';
 import 'package:hsro/features/ai/tools/ai_tool_common.dart';
 import 'package:hsro/features/ai/tools/city_bus_nearby.dart';
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
+import 'package:hsro/features/ai/tools/taxi_party_lookup.dart';
 import 'package:hsro/features/notice/models/emergency_notice_model.dart';
 import 'package:hsro/features/notice/models/notice_model.dart';
 import 'package:hsro/features/weather/models/weather_models.dart';
@@ -321,6 +322,7 @@ class ServerHsroAiClient extends HsroAiClient {
   AiTokenUsage? _lastTurnUsage;
   String? _correctedText;
   AiNearbyCityBusQuery? _nearbyCityBusQuery;
+  AiTaxiPartyQuery? _taxiPartyQuery;
   AiDailyQuota? _latestQuota;
   String? _cachedInstallId;
   bool _cancelled = false;
@@ -365,6 +367,13 @@ class ServerHsroAiClient extends HsroAiClient {
   AiNearbyCityBusQuery? consumeNearbyCityBusQuery() {
     final query = _nearbyCityBusQuery;
     _nearbyCityBusQuery = null;
+    return query;
+  }
+
+  @override
+  AiTaxiPartyQuery? consumeTaxiPartyQuery() {
+    final query = _taxiPartyQuery;
+    _taxiPartyQuery = null;
     return query;
   }
 
@@ -470,6 +479,7 @@ class ServerHsroAiClient extends HsroAiClient {
     _lastTurnUsage = null;
     _correctedText = null;
     _nearbyCityBusQuery = null;
+    _taxiPartyQuery = null;
 
     final installId = await _resolveInstallId();
     final campus = (_campusProvider ?? () => resolveAiCampus(null))();
@@ -517,9 +527,9 @@ class ServerHsroAiClient extends HsroAiClient {
         'Content-Type': 'application/json',
         'X-Install-Id': installId,
         'Accept': 'text/event-stream',
-        // 앱이 이어받을 수 있는 질문의 버전 표시(1: 현재 위치 시내버스).
-        // 위치나 권한은 담지 않는다.
-        'X-AI-Local-Lookup': '1',
+        // 앱이 이어받을 수 있는 질문의 버전 표시(2: 현재 위치 시내버스·택시팟).
+        // 위치나 권한, 로그인 상태는 담지 않는다.
+        'X-AI-Local-Lookup': '2',
         if (appCheckToken != null && appCheckToken.trim().isNotEmpty)
           'X-Firebase-AppCheck': appCheckToken.trim(),
       };
@@ -657,6 +667,7 @@ class ServerHsroAiClient extends HsroAiClient {
           return null;
         case 'local_lookup':
           _nearbyCityBusQuery ??= AiNearbyCityBusQuery.fromServer(payload);
+          _taxiPartyQuery ??= AiTaxiPartyQuery.fromServer(payload);
           return null;
         case 'delta':
           final delta = payload['text']?.toString() ?? '';
@@ -889,6 +900,10 @@ class HybridHsroAiClient extends HsroAiClient {
   @override
   AiNearbyCityBusQuery? consumeNearbyCityBusQuery() =>
       _usingServerForTurn ? _server.consumeNearbyCityBusQuery() : null;
+
+  @override
+  AiTaxiPartyQuery? consumeTaxiPartyQuery() =>
+      _usingServerForTurn ? _server.consumeTaxiPartyQuery() : null;
 
   @override
   AiDailyQuota? get latestQuota =>

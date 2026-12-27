@@ -43,6 +43,8 @@ export 'package:hsro/features/ai/tools/pre_clarification.dart'
         tryBuildPreClarification;
 export 'package:hsro/features/ai/tools/shuttle_tool.dart'
     show queryShuttleJourney;
+export 'package:hsro/features/ai/tools/taxi_party_lookup.dart'
+    show AiTaxiPartyQuery, lookupTaxiParties;
 export 'package:hsro/features/ai/tools/tool_fallback_runner.dart'
     show
         AiToolDomain,
@@ -56,7 +58,7 @@ export 'package:hsro/features/ai/tools/tool_fallback_runner.dart'
 
 /// 호통 온디바이스 AI 핵심 도구 5종을 조립한다.
 /// 온디바이스 3B 모델의 Tool Calling 정확도를 높이기 위해 스키마를 5개로 유지한다.
-/// 추후 택시팟 매칭이 다시 열리면 여기에 택시팟 도구를 추가한다.
+/// 택시팟 찾기는 서버 AI가 조건만 읽어 앱에 넘기므로([lookupTaxiParties]) 여기에 없다.
 List<LocalAiTool> buildHsroAiTools({
   ShuttleRepository? shuttleRepository,
   SubwayRepository? subwayRepository,

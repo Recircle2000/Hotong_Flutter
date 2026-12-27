@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+import 'package:hsro/core/network/authenticated_api_client.dart';
+import 'package:hsro/core/services/auth_service.dart';
 import 'package:hsro/core/utils/bus_times_loader.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
@@ -15,6 +17,7 @@ import 'package:hsro/features/notice/repository/notice_repository.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/repository/shuttle_repository.dart';
 import 'package:hsro/features/subway/repository/subway_repository.dart';
+import 'package:hsro/features/taxi/repository/taxi_repository.dart';
 import 'package:hsro/features/weather/repository/weather_repository.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,6 +29,7 @@ class AiChatViewModel extends GetxController {
     SubwayRepository? subwayRepository,
     WeatherRepository? weatherRepository,
     NoticeRepository? noticeRepository,
+    TaxiRepository? taxiRepository,
     Future<Map<String, dynamic>> Function()? busTimesLoader,
     CityBusLiveFetcher? cityBusLiveFetcher,
     CityBusStopsLoader? cityBusStopsLoader,
@@ -36,6 +40,7 @@ class AiChatViewModel extends GetxController {
        _subwayRepository = subwayRepository,
        _weatherRepository = weatherRepository,
        _noticeRepository = noticeRepository,
+       _taxiRepository = taxiRepository,
        _busTimesLoader = busTimesLoader,
        _cityBusLiveFetcher = cityBusLiveFetcher,
        _cityBusStopsLoader = cityBusStopsLoader,
@@ -48,6 +53,7 @@ class AiChatViewModel extends GetxController {
   final SubwayRepository? _subwayRepository;
   final WeatherRepository? _weatherRepository;
   final NoticeRepository? _noticeRepository;
+  TaxiRepository? _taxiRepository;
   final Future<Map<String, dynamic>> Function()? _busTimesLoader;
   final CityBusLiveFetcher? _cityBusLiveFetcher;
   final CityBusStopsLoader? _cityBusStopsLoader;
@@ -162,6 +168,10 @@ class AiChatViewModel extends GetxController {
   /// 현재 위치로 답한 시내버스 안내 대신 서버 기록에 남기는 문장. 위치를 짐작할 정보를 넣지 않는다.
   static const _nearbyBusHistoryText = '현재 위치에서 가까운 정류장 기준으로 시내버스를 안내했어요.';
   static const _nearbyBusStepId = 'nearby_city_bus';
+
+  /// 앱이 조회한 택시팟 대신 서버 기록에 남기는 문장. 팟 정보나 로그인 상태를 넣지 않는다.
+  static const _taxiPartyHistoryText = '택시팟을 앱에서 조회해 안내했어요.';
+  static const _taxiPartyStepId = 'find_taxi_party';
 
   static const _initStepId = 'init_session';
   static const _compactStepId = 'compact_memory';
@@ -813,6 +823,124 @@ class AiChatViewModel extends GetxController {
     );
   }
 
+  /// 서버 AI가 조건만 읽어 넘긴 택시팟 질문을 로그인된 계정으로 조회해 답한다.
+  /// 다른 정보도 함께 물어 서버가 이미 답했으면 그 답변 뒤에 덧붙인다.
+  Future<void> _answerTaxiParty(
+    AiTaxiPartyQuery query, {
+    required String assistantId,
+    required Stopwatch stopwatch,
+  }) async {
+    final messageIdx = messages.indexWhere((m) => m.id == assistantId);
+    if (messageIdx == -1) return;
+    final answered = messages[messageIdx];
+    final previousText = answered.isError ? '' : answered.text.trim();
+    messages[messageIdx] = answered.copyWith(
+      isError: false,
+      keepOnDevice: true,
+      serverHistoryText: [
+        if (previousText.isNotEmpty) stripAiCardMarkers(previousText),
+        _taxiPartyHistoryText,
+      ].join(' '),
+    );
+
+    const step = AiThoughtStep(
+      id: _taxiPartyStepId,
+      label: '택시팟 찾는 중',
+      status: AiThoughtStatus.running,
+      isTool: true,
+    );
+    _handleThoughtStep(step);
+    final stepWatch = Stopwatch()..start();
+    AiTaxiPartyCard? card;
+    var text = '';
+    var failed = false;
+    try {
+      final repository = _taxiRepository ??= _createTaxiRepository();
+      final result = await lookupTaxiParties(
+        repository: repository,
+        query: query,
+        now: (_nowProvider ?? DateTime.now)(),
+      );
+      (card, text) = (result.card, result.text);
+    } on AuthenticationRequiredException {
+      card = const AiTaxiPartyCard.login();
+      text = '택시팟은 학교 이메일로 로그인해야 볼 수 있어요. 로그인한 뒤 다시 물어봐 주세요.';
+    } on TaxiApiException catch (error) {
+      failed = true;
+      text = error.message;
+    } catch (error) {
+      debugPrint('택시팟 조회 실패: $error');
+      failed = true;
+      text = '택시팟을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.';
+    }
+
+    // 팟이 없으면 같은 구간의 셔틀을 함께 보여준다. 이미 셔틀을 답했으면 되풀이하지 않는다.
+    AiShuttleJourneyCard? shuttle;
+    if (!_stoppedByUser &&
+        card != null &&
+        card.parties.isEmpty &&
+        card.hasFullRoute &&
+        !answered.cards.any((c) => aiCardSlotName(c) == 'shuttle')) {
+      shuttle = await _findShuttleForTaxi(query);
+      if (shuttle != null) text = '$text 같은 구간의 셔틀도 함께 보여드릴게요.';
+    }
+
+    _handleThoughtStep(
+      step.copyWith(
+        label: '택시팟 찾기',
+        status: failed ? AiThoughtStatus.failed : AiThoughtStatus.done,
+        elapsed: stepWatch.elapsed,
+        tokenUsage: _client.consumeLastTurnUsage(),
+      ),
+    );
+    _finishThinking(assistantId, stopwatch, stopped: _stoppedByUser);
+    if (_stoppedByUser) {
+      if (previousText.isEmpty) {
+        _updateAssistantMessage(assistantId, content: '응답 생성을 멈췄어요.');
+      }
+      return;
+    }
+    _updateAssistantMessage(
+      assistantId,
+      content: [
+        if (previousText.isNotEmpty) previousText,
+        text,
+      ].join('\n\n'),
+      isError: failed && previousText.isEmpty,
+      cards: [...answered.cards, ?card, ?shuttle],
+    );
+  }
+
+  TaxiRepository _createTaxiRepository() {
+    if (!Get.isRegistered<AuthService>()) throw AuthenticationRequiredException();
+    return TaxiRepository(
+      client: AuthenticatedApiClient(authService: Get.find<AuthService>()),
+    );
+  }
+
+  Future<AiShuttleJourneyCard?> _findShuttleForTaxi(
+    AiTaxiPartyQuery query,
+  ) async {
+    try {
+      final now = (_nowProvider ?? DateTime.now)();
+      final result = await queryShuttleJourney(
+        shuttleRepo: _shuttleRepository,
+        rawStations: _stationsCache ??= await _shuttleRepository
+            .fetchStations(),
+        originInput: query.departure!,
+        destInput: query.destination!,
+        dateStr: query.date ?? DateFormat('yyyy-MM-dd').format(now),
+        now: now,
+        afterStr: query.time ?? query.afterTime,
+      );
+      final card = result.card;
+      return card == null || card.journeys.isEmpty ? null : card;
+    } catch (_) {
+      // 셔틀은 곁들이는 정보라 실패해도 택시팟 답변은 그대로 둔다.
+      return null;
+    }
+  }
+
   void _upsertStep(String messageId, AiThoughtStep step) {
     final idx = messages.indexWhere((m) => m.id == messageId);
     if (idx == -1) return;
@@ -1178,6 +1306,8 @@ class AiChatViewModel extends GetxController {
           final names = c.stations.take(3).map((s) => s.name).join(', ');
           return '셔틀 정류장(${c.totalCount ?? c.stations.length}곳): $names';
         }(),
+      // 이 답변은 keepOnDevice라 문맥에 실리지 않는다. 실리더라도 팟 정보는 넣지 않는다.
+      AiTaxiPartyCard() => '택시팟 조회',
     };
   }
 
@@ -1249,6 +1379,12 @@ class AiChatViewModel extends GetxController {
     return RegExp(
       r'대신|말고|내려|내리|갈아|환승|그럼|아니면|타고|거기|그쪽|같은\s*곳',
     ).hasMatch(text.toLowerCase());
+  }
+
+  bool _asksTaxi(String text) {
+    final lower = text.toLowerCase();
+    return lower.contains('택시') &&
+        !RegExp(r'지하철|1호선|전철').hasMatch(lower);
   }
 
   String? _buildInheritedRouteHint(
@@ -2038,6 +2174,7 @@ class AiChatViewModel extends GetxController {
     }
 
     // 앱이 직접 답한 직후에는 그보다 오래된 카드의 경로를 이어받지 않는다. 서버 AI가 기록을 보고 잇는다.
+    // 택시팟 질문에도 셔틀·버스 카드의 조건을 붙이지 않는다.
     final lastAnswer = messages.reversed
         .where((m) => m.role == AiMessageRole.assistant && !m.isError)
         .firstOrNull;
@@ -2046,7 +2183,8 @@ class AiChatViewModel extends GetxController {
     final inheritedRouteHint =
         (displayText == null &&
             matchedSuggestion == null &&
-            !followsLocalAnswer)
+            !followsLocalAnswer &&
+            !(_client.isServerBacked && _asksTaxi(text)))
         ? _buildInheritedRouteHint(text, recentCards)
         : null;
     final locationRewrite =
@@ -2264,6 +2402,16 @@ class AiChatViewModel extends GetxController {
         return;
       }
 
+      final taxiPartyQuery = _client.consumeTaxiPartyQuery();
+      if (taxiPartyQuery != null && buffer.isEmpty) {
+        await _answerTaxiParty(
+          taxiPartyQuery,
+          assistantId: assistantId,
+          stopwatch: stopwatch,
+        );
+        return;
+      }
+
       final fellBackToOnDevice =
           _findMessage(assistantId)?.steps.any((s) => s.id == 'server_fallback') ??
           false;
@@ -2303,6 +2451,13 @@ class AiChatViewModel extends GetxController {
             ? text
             : null,
       );
+      if (taxiPartyQuery != null && !_stoppedByUser) {
+        await _answerTaxiParty(
+          taxiPartyQuery,
+          assistantId: assistantId,
+          stopwatch: stopwatch,
+        );
+      }
     } catch (error) {
       _handleGenerationError(
         assistantId: assistantId,

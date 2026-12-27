@@ -326,7 +326,7 @@ void main() {
       await vm.checkAvailability();
       await vm.sendMessage('24번 언제 와?');
 
-      expect(sent.single.headers['X-AI-Local-Lookup'], '1');
+      expect(sent.single.headers['X-AI-Local-Lookup'], '2');
       final answer = vm.messages.last;
       final card = answer.cards.single as AiCityBusCard;
       final stopName = card.referenceStopName!;

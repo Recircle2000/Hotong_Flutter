@@ -24,6 +24,19 @@ class TaxiLocation {
   );
 }
 
+/// 만들기 화면에 미리 채울 값. 비어 있는 값은 화면의 기본값을 쓴다.
+class TaxiPartyDraft {
+  const TaxiPartyDraft({
+    this.departureLocationId,
+    this.destinationLocationId,
+    this.departureAt,
+  });
+
+  final int? departureLocationId;
+  final int? destinationLocationId;
+  final DateTime? departureAt;
+}
+
 class TaxiMember {
   const TaxiMember({
     required this.label,

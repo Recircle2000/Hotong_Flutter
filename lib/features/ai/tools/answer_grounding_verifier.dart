@@ -514,5 +514,6 @@ String formatInfoCardAnswer(AiInfoCard card) {
       card.stations.length == 1
           ? '${card.stations.first.name} 정류장 위치를 아래 카드에서 확인해 보세요.'
           : '셔틀 정류장 ${card.totalCount ?? card.stations.length}곳의 위치를 아래 카드에서 확인해 보세요.',
+    AiTaxiPartyCard() => '택시팟을 아래 카드에서 확인해 보세요.',
   };
 }

@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
 import 'package:hsro/features/ai/widgets/ai_chat_surface.dart';
+import 'package:hsro/features/auth/view/taxi_auth_gate_view.dart';
 import 'package:hsro/features/city_bus/view/grouped_bus_view.dart';
 import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/features/notice/view/emergency_notice_detail_view.dart';
@@ -15,6 +16,8 @@ import 'package:hsro/features/shuttle/view/shuttle_route_selection_view.dart';
 import 'package:hsro/features/shuttle/view/shuttle_station_map_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
 import 'package:hsro/features/subway/view/subway_view.dart';
+import 'package:hsro/features/taxi/models/taxi_models.dart';
+import 'package:hsro/features/taxi/widgets/taxi_theme.dart';
 import 'package:hsro/features/weather/view/weather_view.dart';
 import 'package:hsro/features/weather/widgets/animated_weather_icon.dart';
 import 'package:hsro/features/weather/widgets/weather_hourly_card.dart';
@@ -51,6 +54,7 @@ class AiInfoCardView extends StatelessWidget {
       AiWeatherCard c => _WeatherCardWidget(card: c),
       AiNoticesCard c => _NoticesCardWidget(card: c),
       AiShuttleStationsCard c => _ShuttleStationsCardWidget(card: c),
+      AiTaxiPartyCard c => _TaxiPartyCardWidget(card: c),
     };
   }
 }
@@ -652,6 +656,108 @@ class _OnDeviceLocationNoticeState extends State<_OnDeviceLocationNotice> {
                 '그래서 가까운 정류장을 찾고 답변하는 일은 기기 안에서 했어요.',
                 style: style.copyWith(height: 1.5),
               ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TaxiPartyCardWidget extends StatelessWidget {
+  const _TaxiPartyCardWidget({required this.card});
+
+  final AiTaxiPartyCard card;
+
+  void _open({String? partyId, TaxiPartyDraft? draft}) {
+    HapticFeedback.lightImpact();
+    Get.to(() => TaxiAuthGateView(partyId: partyId, draft: draft));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final myPartyId = card.myPartyId;
+    final (buttonLabel, onPressed) = card.needsLogin
+        ? ('로그인하기', () => _open())
+        : myPartyId != null
+        ? ('내 택시팟 보기', () => _open(partyId: myPartyId))
+        : ('이 조건으로 만들기', () => _open(draft: card.draft));
+    // 참여할 팟이 있으면 만들기는 보조 동작이다.
+    final isSecondary = card.parties.isNotEmpty && !card.isOtherTime;
+    const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 12);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+    );
+    final label = Text(
+      buttonLabel,
+      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+    );
+
+    return _CardShell(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _CardHeader(
+            icon: PhosphorIconsRegular.taxi,
+            color: taxiAccentText(context),
+            label: card.needsLogin ? card.label : '택시팟 · ${card.label}',
+            trailing: const SizedBox.shrink(),
+          ),
+          const SizedBox(height: 4),
+          _CardTitle(card.title),
+          if (!card.needsLogin) ...[
+            const SizedBox(height: 8),
+            if (card.isOtherTime) const _CardMessage('다른 시간에 출발하는 팟이에요'),
+            if (card.parties.isEmpty) const _CardMessage('조건에 맞는 팟이 아직 없어요'),
+            for (final party in card.parties)
+              Semantics(
+                button: true,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _open(partyId: party.id),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _TransitRow(
+                            lead: DateFormat('HH:mm').format(party.departureAt),
+                            label: card.hasFullRoute
+                                ? party.departureSummary
+                                : '${party.departureLocation.name} → '
+                                      '${party.destinationLocation.name}',
+                            trailing: '${party.remainingSeats}자리 남음',
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const _Caret(),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+          const SizedBox(height: 12),
+          if (isSecondary)
+            OutlinedButton(
+              onPressed: onPressed,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: UpcomingDepartureColors.title(context),
+                side: BorderSide(color: UpcomingDepartureColors.hairline(context)),
+                padding: padding,
+                shape: shape,
+              ),
+              child: label,
+            )
+          else
+            FilledButton(
+              onPressed: onPressed,
+              style: FilledButton.styleFrom(
+                backgroundColor: taxiAccent,
+                foregroundColor: taxiAccentForeground,
+                padding: padding,
+                shape: shape,
+              ),
+              child: label,
             ),
         ],
       ),

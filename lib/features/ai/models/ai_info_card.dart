@@ -1,6 +1,7 @@
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
 import 'package:hsro/features/notice/models/emergency_notice_model.dart';
 import 'package:hsro/features/notice/models/notice_model.dart';
+import 'package:hsro/features/taxi/models/taxi_models.dart';
 import 'package:hsro/features/weather/models/weather_models.dart';
 
 /// 도구 실행 결과에서 직접 생성되어 AI 답변 아래에 렌더링되는 구조화 정보 카드.
@@ -337,6 +338,48 @@ class AiShuttleStationsCard extends AiInfoCard {
   final int? totalCount;
 }
 
+/// 앱이 로그인된 계정으로 직접 조회한 택시팟 카드.
+class AiTaxiPartyCard extends AiInfoCard {
+  const AiTaxiPartyCard({
+    required this.label,
+    required this.title,
+    required this.parties,
+    this.isOtherTime = false,
+    this.hasFullRoute = false,
+    this.myPartyId,
+    this.draft,
+  }) : needsLogin = false;
+
+  /// 로그인해야 볼 수 있다고 알리는 카드.
+  const AiTaxiPartyCard.login()
+    : label = '택시팟',
+      title = '학교 이메일 로그인이 필요해요',
+      parties = const [],
+      isOtherTime = false,
+      hasFullRoute = false,
+      myPartyId = null,
+      draft = null,
+      needsLogin = true;
+
+  /// 조회한 날짜와 시간대 (예: 오늘 18:00 전후).
+  final String label;
+  final String title;
+  final List<TaxiPartySummary> parties;
+
+  /// 물어본 시간에는 없어 같은 날 다른 시간의 팟을 담았으면 true.
+  final bool isOtherTime;
+
+  /// 출발지와 도착지가 모두 정해져 줄마다 경로를 적지 않아도 되면 true.
+  final bool hasFullRoute;
+
+  /// 이미 참여 중인 팟. 있으면 새로 만들 수 없다.
+  final String? myPartyId;
+
+  /// 만들기 화면에 미리 채울 조건.
+  final TaxiPartyDraft? draft;
+  final bool needsLogin;
+}
+
 /// 인라인 카드 마커(`[[card:shuttle]]` 등)로 분할된 답변 세그먼트.
 sealed class AiInlineSegment {
   const AiInlineSegment();
@@ -374,6 +417,7 @@ String aiCardSlotName(AiInfoCard card) {
     AiSubwayCard() => 'subway',
     AiWeatherCard() => 'weather',
     AiNoticesCard() => 'notices',
+    AiTaxiPartyCard() => 'taxi_party',
   };
 }
 
@@ -391,6 +435,7 @@ String aiCardIdentityKey(AiInfoCard card) {
     AiWeatherCard() => 'weather:${card.campus}:${card.targetLabel ?? ''}',
     AiNoticesCard() => 'notices:${card.keyword ?? ''}',
     AiShuttleStationsCard() => 'shuttle_stations:${card.query ?? 'all'}',
+    AiTaxiPartyCard() => 'taxi_party',
   };
 }
 
