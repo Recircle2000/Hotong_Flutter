@@ -22,6 +22,7 @@ export 'package:hsro/features/ai/tools/ai_location_context.dart'
         defaultAiPositionProvider,
         kAiDebugLocationPresets,
         kAiNearbyPlaceMaxMeters,
+        preciseAiPositionProvider,
         resolveNearbyAiPlace;
 export 'package:hsro/features/ai/tools/ai_tool_common.dart'
     show
@@ -32,6 +33,8 @@ export 'package:hsro/features/ai/tools/ai_tool_common.dart'
         buildLogicalShuttleStations,
         logicalShuttleStationName,
         normalizeSubwayStationName;
+export 'package:hsro/features/ai/tools/city_bus_nearby.dart'
+    show AiNearbyCityBusQuery, lookupNearbyCityBus;
 export 'package:hsro/features/ai/tools/pre_clarification.dart'
     show
         buildDefaultSubwayStationHint,

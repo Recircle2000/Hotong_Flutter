@@ -66,6 +66,49 @@ const List<AiDebugLocationPreset> kAiDebugLocationPresets = [
     latitude: 36.7805,
     longitude: 127.0033,
   ),
+  // 시내버스 정류장 좌표는 assets/bus_stops에서 가져왔다.
+  AiDebugLocationPreset(
+    label: '두정역',
+    subtitle: '81번 · 중간 정류장',
+    latitude: 36.83266,
+    longitude: 127.14791,
+  ),
+  AiDebugLocationPreset(
+    label: '천안삼거리공원',
+    subtitle: '24번 · 중간 정류장',
+    latitude: 36.78402,
+    longitude: 127.16973,
+  ),
+  AiDebugLocationPreset(
+    label: '탕정역',
+    subtitle: '순환5/821/1000번 · 중간 정류장',
+    latitude: 36.78881,
+    longitude: 127.08522,
+  ),
+  AiDebugLocationPreset(
+    label: '탕정면사무소 지중해마을',
+    subtitle: '1000번 기점 · 순환5번',
+    latitude: 36.79868,
+    longitude: 127.06042,
+  ),
+  AiDebugLocationPreset(
+    label: '배방환승정류장',
+    subtitle: '순환5/810/821/822번 · 중간 정류장',
+    latitude: 36.77569,
+    longitude: 127.0639,
+  ),
+  AiDebugLocationPreset(
+    label: '갈매보건지소',
+    subtitle: '820/821/822번 · 중간 정류장',
+    latitude: 36.76262,
+    longitude: 127.0884,
+  ),
+  AiDebugLocationPreset(
+    label: '아산시외버스터미널',
+    subtitle: '810/820/821/822번 기점',
+    latitude: 36.78487,
+    longitude: 127.01633,
+  ),
   AiDebugLocationPreset(
     label: '서울역 (반경 2km 밖)',
     subtitle: '위치 자동 대입 미발동 상태 테스트',
@@ -187,6 +230,43 @@ Future<({double latitude, double longitude})?> defaultAiPositionProvider() async
       timeLimit: const Duration(seconds: 2),
     );
     return (latitude: current.latitude, longitude: current.longitude);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 정류장 하나를 고를 만큼 정확한 현재 좌표를 새로 측정한다.
+/// 권한이 없거나 오차가 커서 정류장을 가려낼 수 없으면 null. 권한 팝업은 띄우지 않는다.
+Future<({double latitude, double longitude})?>
+preciseAiPositionProvider() async {
+  if (AiDebugLocationOverride.current case final mock?) {
+    return (latitude: mock.latitude, longitude: mock.longitude);
+  }
+  bool isUsable(Position p) => p.accuracy <= 200;
+  try {
+    if (!await Geolocator.isLocationServiceEnabled()) return null;
+    final permission = await Geolocator.checkPermission();
+    if (permission != LocationPermission.whileInUse &&
+        permission != LocationPermission.always) {
+      return null;
+    }
+    Position? position;
+    try {
+      position = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 4),
+      );
+    } catch (_) {
+      // 실내처럼 측정이 늦는 곳에서는 방금 전 위치까지만 대신 쓴다.
+      final last = await Geolocator.getLastKnownPosition();
+      final isRecent =
+          last != null &&
+          DateTime.now().difference(last.timestamp) <=
+              const Duration(minutes: 1);
+      if (isRecent) position = last;
+    }
+    if (position == null || !isUsable(position)) return null;
+    return (latitude: position.latitude, longitude: position.longitude);
   } catch (_) {
     return null;
   }

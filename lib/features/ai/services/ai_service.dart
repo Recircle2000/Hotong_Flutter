@@ -53,6 +53,9 @@ abstract class HsroAiClient {
   /// 서버가 스트리밍을 마친 뒤 검증에서 답변을 고쳤다면, 고친 전체 본문을 꺼내 반환한다.
   String? consumeCorrectedText() => null;
 
+  /// 서버 AI가 답하지 않고 현재 위치로 앱이 답하도록 넘긴 시내버스 질문이 있으면 꺼내 반환한다.
+  AiNearbyCityBusQuery? consumeNearbyCityBusQuery() => null;
+
   /// 서버 AI의 가장 최근 기기당 일일 호출 한도 현황 (온디바이스 전용이면 null).
   AiDailyQuota? get latestQuota => null;
 

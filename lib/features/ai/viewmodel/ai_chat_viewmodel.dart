@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+import 'package:hsro/core/utils/bus_times_loader.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/services/ai_service.dart';
@@ -39,7 +40,8 @@ class AiChatViewModel extends GetxController {
        _cityBusLiveFetcher = cityBusLiveFetcher,
        _cityBusStopsLoader = cityBusStopsLoader,
        _nowProvider = nowProvider,
-       _positionProvider = positionProvider ?? defaultAiPositionProvider;
+       _positionProvider = positionProvider ?? defaultAiPositionProvider,
+       _precisePositionProvider = positionProvider ?? preciseAiPositionProvider;
 
   final HsroAiClient _client;
   final ShuttleRepository _shuttleRepository;
@@ -51,6 +53,9 @@ class AiChatViewModel extends GetxController {
   final CityBusStopsLoader? _cityBusStopsLoader;
   final DateTime Function()? _nowProvider;
   final AiPositionProvider _positionProvider;
+
+  /// 시내버스 정류장 하나를 고를 때 쓰는 새로 측정한 위치.
+  final AiPositionProvider _precisePositionProvider;
   List<ShuttleStation>? _stationsCache;
   DateTime? _lastLocationRefreshAt;
 
@@ -153,6 +158,10 @@ class AiChatViewModel extends GetxController {
   int _messageSeq = 0;
   int _turnsSinceCompact = 0;
   int _toolCallsSinceCompact = 0;
+
+  /// 현재 위치로 답한 시내버스 안내 대신 서버 기록에 남기는 문장. 위치를 짐작할 정보를 넣지 않는다.
+  static const _nearbyBusHistoryText = '현재 위치에서 가까운 정류장 기준으로 시내버스를 안내했어요.';
+  static const _nearbyBusStepId = 'nearby_city_bus';
 
   static const _initStepId = 'init_session';
   static const _compactStepId = 'compact_memory';
@@ -700,6 +709,110 @@ class AiChatViewModel extends GetxController {
     }
   }
 
+  /// 서버 AI가 현재 위치가 필요하다고 넘긴 시내버스 질문을 기기 안에서 찾아 답한다.
+  /// 위치를 쓸 수 없거나 근처에 정류장이 없으면 캠퍼스 기준으로 답하고 이유를 알린다.
+  Future<void> _answerNearbyCityBus(
+    AiNearbyCityBusQuery query, {
+    required String assistantId,
+    required String userText,
+    required Stopwatch stopwatch,
+  }) async {
+    final messageIdx = messages.indexWhere((m) => m.id == assistantId);
+    if (messageIdx == -1) return;
+    messages[messageIdx] = messages[messageIdx].copyWith(
+      keepOnDevice: true,
+      serverHistoryText: _nearbyBusHistoryText,
+    );
+    const step = AiThoughtStep(
+      id: _nearbyBusStepId,
+      label: '현재 위치에서 가까운 정류장 찾는 중',
+      status: AiThoughtStatus.running,
+      isTool: true,
+    );
+    _handleThoughtStep(step);
+    final stepWatch = Stopwatch()..start();
+
+    bool stopIfRequested() {
+      if (!_stoppedByUser) return false;
+      _finishThinking(assistantId, stopwatch, stopped: true);
+      _updateAssistantMessage(assistantId, content: '응답 생성을 멈췄어요.');
+      return true;
+    }
+
+    void finishStep(String detail) => _handleThoughtStep(
+      step.copyWith(
+        label: '현재 위치에서 가까운 정류장 확인',
+        status: AiThoughtStatus.done,
+        detail: detail,
+        elapsed: stepWatch.elapsed,
+        tokenUsage: _client.consumeLastTurnUsage(),
+      ),
+    );
+
+    ({AiCityBusCard card, String text})? nearby;
+    final position = await _precisePositionProvider();
+    if (stopIfRequested()) return;
+    if (position != null) {
+      try {
+        nearby = await lookupNearbyCityBus(
+          position: position,
+          query: query,
+          loadBusTimes: _busTimesLoader ?? BusTimesLoader.loadBusTimes,
+          fetchLiveBuses: _cityBusLiveFetcher ?? defaultCityBusLiveFetcher,
+          loadBusStops: _cityBusStopsLoader ?? defaultCityBusStopsLoader,
+          now: (_nowProvider ?? DateTime.now)(),
+        );
+      } catch (error) {
+        debugPrint('현재 위치 시내버스 조회 실패: $error');
+      }
+      if (stopIfRequested()) return;
+    }
+    if (nearby != null) {
+      finishStep(nearby.card.referenceStopName!);
+      _finishThinking(assistantId, stopwatch);
+      _updateAssistantMessage(
+        assistantId,
+        content: nearby.text,
+        cards: [nearby.card],
+      );
+      return;
+    }
+
+    final route = query.routeNumber;
+    final reason = position == null
+        ? '현재 위치를 확인할 수 없어'
+        : '근처에서 ${route == null ? '시내버스' : '$route번'} 정류장을 찾지 못해';
+    finishStep(position == null ? '위치를 확인할 수 없음' : '근처 정류장 없음');
+    final result = await executeDirectToolFallback(
+      // 이어 묻는 질문이라 노선 번호가 빠졌으면 서버가 읽어 낸 번호를 붙인다.
+      userMessage: route == null || userText.contains(route)
+          ? userText
+          : '$route번 $userText',
+      domains: const [AiToolDomain.cityBus],
+      knownArgs: {
+        'campus': query.campus ?? resolveAiCampus(null),
+        if (query.destination != null) 'destination': query.destination,
+      },
+      busTimesLoader: _busTimesLoader,
+      cityBusLiveFetcher: _cityBusLiveFetcher,
+      cityBusStopsLoader: _cityBusStopsLoader,
+      nowProvider: _nowProvider,
+      onStep: _handleThoughtStep,
+      onCard: _handleInfoCard,
+    );
+    if (stopIfRequested()) return;
+    final failed = !result.succeeded || result.text.trim().isEmpty;
+    _finishThinking(assistantId, stopwatch);
+    _updateAssistantMessage(
+      assistantId,
+      content: failed
+          ? '시내버스 정보를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.'
+          : '$reason 캠퍼스 기준으로 알려드려요. ${result.text.trim()}',
+      isError: failed,
+      cards: List<AiInfoCard>.unmodifiable(_pendingCards),
+    );
+  }
+
   void _upsertStep(String messageId, AiThoughtStep step) {
     final idx = messages.indexWhere((m) => m.id == messageId);
     if (idx == -1) return;
@@ -1083,6 +1196,8 @@ class AiChatViewModel extends GetxController {
         '${c.referenceStopName ?? c.departureOrigin}에서 ${c.campus}캠퍼스 가는 시내버스',
       final AiCityBusCard c when c.destinationFilter != null =>
         '${c.campus}캠퍼스에서 ${c.destinationFilter} 가는 시내버스',
+      // 출발지를 정한 적 없는 답변이면 이어받지 않고, 현재 위치가 필요한지 서버 AI가 판단하게 둔다.
+      final AiCityBusCard _ when _serverCanAnswer => null,
       final AiCityBusCard c => '${c.campus}캠퍼스 전체 시내버스 시간표',
       final AiSubwayCard c => '${c.stationName}역 1호선 지하철',
       final AiWeatherCard c => '${c.campus}캠퍼스 날씨',
@@ -1209,7 +1324,7 @@ class AiChatViewModel extends GetxController {
         .where(
           (m) =>
               !excludeIds.contains(m.id) &&
-              !m.keepOnDevice &&
+              (!m.keepOnDevice || m.serverHistoryText != null) &&
               !m.isError &&
               m.text.trim().isNotEmpty,
         )
@@ -1225,7 +1340,7 @@ class AiChatViewModel extends GetxController {
             role: m.role == AiMessageRole.user ? 'user' : 'assistant',
             text: (m.role == AiMessageRole.user
                     ? (m.effectivePrompt ?? m.text)
-                    : stripAiCardMarkers(m.text))
+                    : m.serverHistoryText ?? stripAiCardMarkers(m.text))
                 .trim(),
           ),
         )
@@ -1922,8 +2037,16 @@ class AiChatViewModel extends GetxController {
       if (handled) return;
     }
 
+    // 앱이 직접 답한 직후에는 그보다 오래된 카드의 경로를 이어받지 않는다. 서버 AI가 기록을 보고 잇는다.
+    final lastAnswer = messages.reversed
+        .where((m) => m.role == AiMessageRole.assistant && !m.isError)
+        .firstOrNull;
+    final followsLocalAnswer =
+        _client.isServerBacked && lastAnswer?.serverHistoryText != null;
     final inheritedRouteHint =
-        (displayText == null && matchedSuggestion == null)
+        (displayText == null &&
+            matchedSuggestion == null &&
+            !followsLocalAnswer)
         ? _buildInheritedRouteHint(text, recentCards)
         : null;
     final locationRewrite =
@@ -2129,6 +2252,17 @@ class AiChatViewModel extends GetxController {
         return;
       }
       if (streamError != null) return;
+
+      final nearbyBusQuery = _client.consumeNearbyCityBusQuery();
+      if (nearbyBusQuery != null) {
+        await _answerNearbyCityBus(
+          nearbyBusQuery,
+          assistantId: assistantId,
+          userText: effectiveText,
+          stopwatch: stopwatch,
+        );
+        return;
+      }
 
       final fellBackToOnDevice =
           _findMessage(assistantId)?.steps.any((s) => s.id == 'server_fallback') ??

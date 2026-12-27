@@ -134,6 +134,30 @@ class AiCityBusLiveItem {
   final int? stopsUntilTarget;
 }
 
+/// 현재 위치 카드에서 한 방향(캠퍼스행 또는 시내행)의 버스 묶음.
+class AiCityBusDirection {
+  const AiCityBusDirection({
+    required this.title,
+    required this.stopName,
+    this.livePositions = const [],
+    this.departures = const [],
+    this.hasMixedDestinations = false,
+  });
+
+  /// "아산캠퍼스 방면"처럼 구역 제목으로 쓰는 말.
+  final String title;
+
+  /// 이 방향 버스를 타는 가장 가까운 정류장.
+  final String stopName;
+  final List<AiCityBusLiveItem> livePositions;
+
+  /// 다음 출발. 타는 곳이 기점인 편이 있으면 그 편만 담는다.
+  final List<AiCityBusItem> departures;
+
+  /// 종점이 다른 노선이 섞여 있어 줄마다 방면을 따로 표시해야 하는지 여부.
+  final bool hasMixedDestinations;
+}
+
 class AiCityBusCard extends AiInfoCard {
   const AiCityBusCard({
     required this.campus,
@@ -150,6 +174,7 @@ class AiCityBusCard extends AiInfoCard {
     this.afterTime,
     this.matchingCount,
     this.routeNote,
+    this.directions = const [],
   });
 
   final String campus;
@@ -170,6 +195,12 @@ class AiCityBusCard extends AiInfoCard {
   final String? afterTime;
   final int? matchingCount;
   final String? routeNote;
+
+  /// 현재 위치에서 가까운 정류장([referenceStopName]) 기준으로 앱이 기기 안에서 만든 카드.
+  bool get isFromCurrentLocation => directions.isNotEmpty;
+
+  /// 현재 위치 카드의 방향별 묶음. 다른 카드에서는 비어 있다.
+  final List<AiCityBusDirection> directions;
 }
 
 class AiSubwayTrainItem {

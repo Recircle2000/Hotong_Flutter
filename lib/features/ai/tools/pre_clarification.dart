@@ -96,22 +96,17 @@ AiClarification? buildNearbyOriginOffer(
   final isShuttle =
       answeredCard is AiShuttleJourneyCard ||
       answeredCard is AiShuttleDeparturesCard;
-  final isCityBus = answeredCard is AiCityBusCard;
-  if (!isShuttle && !isCityBus) return null;
-  if (isDefaultCampus || (isCityBus && !nearbyPlace.supportsCityBus)) {
-    return null;
-  }
+  // 시내버스는 서버 AI가 위치가 필요한 질문을 앱에 넘기므로 버튼을 만들지 않는다.
+  if (!isShuttle || isDefaultCampus) return null;
 
   final statedDestination = inferShuttleFallbackArgs(text)['destination'];
-  final lookup = isShuttle
-      ? AiLocalLookup(
-          AiToolDomain.shuttle,
-          args: {
-            'origin': nearbyPlace.stationName,
-            if (statedDestination != null) 'destination': statedDestination,
-          },
-        )
-      : const AiLocalLookup(AiToolDomain.cityBus);
+  final lookup = AiLocalLookup(
+    AiToolDomain.shuttle,
+    args: {
+      'origin': nearbyPlace.stationName,
+      if (statedDestination != null) 'destination': statedDestination,
+    },
+  );
 
   // 목적지만 말한 질문("아캠 가는 셔틀")은 목적지를 그대로 두고 출발지만 바꾼다.
   final rewritten = applyNearbyOriginIfNeeded(text, nearbyPlace);
@@ -124,14 +119,9 @@ AiClarification? buildNearbyOriginOffer(
     return null;
   }
   // 셔틀은 한 방향만 서는 정류장이 있어 갈 수 있는 캠퍼스를 조회할 때 고른다.
-  final condition = isShuttle
-      ? '$place에서 출발하는 셔틀'
-      : (nearbyPlace.isCampus
-            ? '$place에서 출발하는 시내버스'
-            : '$place에서 $defaultCampus캠퍼스 가는 시내버스');
   return offer(
     '$place 출발로 보기',
-    _composeSelectedPrompt(text, condition),
+    _composeSelectedPrompt(text, '$place에서 출발하는 셔틀'),
     lookup,
   );
 }

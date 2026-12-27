@@ -366,7 +366,9 @@ void main() {
   testWidgets('OS 내장 AI 또는 Tool Calling 미지원 기기에서는 홈 AI 버튼이 보이지 않는다', (
     tester,
   ) async {
-    final vm = Get.put(AiChatViewModel(client: _FakeAiClient(available: false)));
+    final vm = Get.put(
+      AiChatViewModel(client: _FakeAiClient(available: false)),
+    );
     await tester.pumpWidget(
       GetMaterialApp(
         home: Scaffold(
@@ -381,9 +383,7 @@ void main() {
     expect(tester.getSize(find.byType(HomeAiButton)), Size.zero);
   });
 
-  testWidgets('지원 기기에서는 생각 과정 접기/펼치기, 소요 시간, 답변 정리 단계가 동작한다', (
-    tester,
-  ) async {
+  testWidgets('지원 기기에서는 생각 과정 접기/펼치기, 소요 시간, 답변 정리 단계가 동작한다', (tester) async {
     final client = _FakeAiClient(available: true);
     final vm = Get.put(
       AiChatViewModel(
@@ -418,10 +418,7 @@ void main() {
 
     await tester.tap(find.text('천안역'));
     await tester.pumpAndSettle();
-    expect(
-      client.receivedPrompts.last,
-      '곧 출발하는 셔틀 알려줘\n(아산캠퍼스에서 천안역 가는 셔틀)',
-    );
+    expect(client.receivedPrompts.last, '곧 출발하는 셔틀 알려줘\n(아산캠퍼스에서 천안역 가는 셔틀)');
     expect(find.text('곧 출발하는 셔틀 알려줘'), findsOneWidget);
     expect(find.textContaining('아산캠퍼스'), findsWidgets);
     expect(find.text('아산캠퍼스 → 천안역'), findsOneWidget);
@@ -460,9 +457,7 @@ void main() {
       streamFactory: (_, __) => controller.stream,
     );
     final vm = Get.put(AiChatViewModel(client: client));
-    await tester.pumpWidget(
-      GetMaterialApp(home: AiChatView(viewModel: vm)),
-    );
+    await tester.pumpWidget(GetMaterialApp(home: AiChatView(viewModel: vm)));
     await tester.pump();
 
     unawaited(vm.sendMessage('질문'));
@@ -486,10 +481,7 @@ void main() {
     );
     final shuttleTool = tools.firstWhere((t) => t.name == 'get_shuttle');
     final result =
-        await shuttleTool.onCall({
-              'origin': '아산',
-              'afterTime': '16:00',
-            })
+        await shuttleTool.onCall({'origin': '아산', 'afterTime': '16:00'})
             as Map<String, dynamic>;
 
     expect(result['matchingCount'], 2);
@@ -499,72 +491,73 @@ void main() {
     expect(traced.last.elapsed, isNotNull);
   });
 
-  test('tryBuildPreClarification은 모호한 셔틀·시내버스·지하철 질문에 시간 조건을 유지한 역질문 버튼을 만든다', () async {
-    final shuttlePre = await tryBuildPreClarification(
-      '오후 4시 이후 셔틀 시간표좀',
-      shuttleRepository: _FakeShuttleRepository(),
-      nowProvider: () => DateTime(2026, 12, 21, 6, 10),
-    );
-    expect(shuttlePre, isNotNull);
-    expect(shuttlePre!.clarification.question, '아산캠퍼스에서 어디로 가세요?');
-    final labels =
-        shuttlePre.clarification.suggestions.map((s) => s.label).toList();
-    expect(labels, containsAll(['천안캠퍼스', '천안아산역', '천안역', '전체 시간표']));
-    final cheonanChip = shuttlePre.clarification.suggestions.firstWhere(
-      (s) => s.label == '천안역',
-    );
-    expect(
-      cheonanChip.prompt,
-      '오후 4시 이후 셔틀 시간표좀\n(아산캠퍼스에서 천안역 가는 셔틀)',
-    );
-
-    // 목적지나 '전체'가 명시되면 사전 역질문을 건너뛴다.
-    expect(
-      await tryBuildPreClarification(
-        '아산캠퍼스 전체 셔틀 시간표 알려줘',
+  test(
+    'tryBuildPreClarification은 모호한 셔틀·시내버스·지하철 질문에 시간 조건을 유지한 역질문 버튼을 만든다',
+    () async {
+      final shuttlePre = await tryBuildPreClarification(
+        '오후 4시 이후 셔틀 시간표좀',
         shuttleRepository: _FakeShuttleRepository(),
-      ),
-      isNull,
-    );
-    expect(
-      await tryBuildPreClarification(
-        '천안역 가는 셔틀 알려줘',
-        shuttleRepository: _FakeShuttleRepository(),
-      ),
-      isNull,
-    );
+        nowProvider: () => DateTime(2026, 12, 21, 6, 10),
+      );
+      expect(shuttlePre, isNotNull);
+      expect(shuttlePre!.clarification.question, '아산캠퍼스에서 어디로 가세요?');
+      final labels = shuttlePre.clarification.suggestions
+          .map((s) => s.label)
+          .toList();
+      expect(labels, containsAll(['천안캠퍼스', '천안아산역', '천안역', '전체 시간표']));
+      final cheonanChip = shuttlePre.clarification.suggestions.firstWhere(
+        (s) => s.label == '천안역',
+      );
+      expect(cheonanChip.prompt, '오후 4시 이후 셔틀 시간표좀\n(아산캠퍼스에서 천안역 가는 셔틀)');
 
-    final busPre = await tryBuildPreClarification(
-      '시내버스 시간표좀',
-      shuttleRepository: _FakeShuttleRepository(),
-    );
-    expect(busPre, isNotNull);
-    expect(busPre!.clarification.question, '아산캠퍼스 시내버스, 어느 방면을 찾으세요?');
-    expect(
-      busPre.clarification.suggestions.map((s) => s.label),
-      containsAll(['천안아산역(KTX)', '온양온천·터미널', '전체 시간표']),
-    );
+      // 목적지나 '전체'가 명시되면 사전 역질문을 건너뛴다.
+      expect(
+        await tryBuildPreClarification(
+          '아산캠퍼스 전체 셔틀 시간표 알려줘',
+          shuttleRepository: _FakeShuttleRepository(),
+        ),
+        isNull,
+      );
+      expect(
+        await tryBuildPreClarification(
+          '천안역 가는 셔틀 알려줘',
+          shuttleRepository: _FakeShuttleRepository(),
+        ),
+        isNull,
+      );
 
-    final subPre = await tryBuildPreClarification(
-      '상행 지하철 시간표좀',
-      shuttleRepository: _FakeShuttleRepository(),
-    );
-    expect(subPre, isNotNull);
-    expect(subPre!.clarification.question, '어느 역 1호선 시간표를 볼까요?');
-    expect(
-      subPre.clarification.suggestions.map((s) => s.label).toList(),
-      ['아산역 (천안아산)', '천안역'],
-    );
-    final asanChip = subPre.clarification.suggestions.first;
-    expect(asanChip.prompt, '상행 지하철 시간표좀\n(아산역 1호선 지하철)');
-    expect(
-      await tryBuildPreClarification(
-        '천안아산역 지하철 알려줘',
+      final busPre = await tryBuildPreClarification(
+        '시내버스 시간표좀',
         shuttleRepository: _FakeShuttleRepository(),
-      ),
-      isNull,
-    );
-  });
+      );
+      expect(busPre, isNotNull);
+      expect(busPre!.clarification.question, '아산캠퍼스 시내버스, 어느 방면을 찾으세요?');
+      expect(
+        busPre.clarification.suggestions.map((s) => s.label),
+        containsAll(['천안아산역(KTX)', '온양온천·터미널', '전체 시간표']),
+      );
+
+      final subPre = await tryBuildPreClarification(
+        '상행 지하철 시간표좀',
+        shuttleRepository: _FakeShuttleRepository(),
+      );
+      expect(subPre, isNotNull);
+      expect(subPre!.clarification.question, '어느 역 1호선 시간표를 볼까요?');
+      expect(subPre.clarification.suggestions.map((s) => s.label).toList(), [
+        '아산역 (천안아산)',
+        '천안역',
+      ]);
+      final asanChip = subPre.clarification.suggestions.first;
+      expect(asanChip.prompt, '상행 지하철 시간표좀\n(아산역 1호선 지하철)');
+      expect(
+        await tryBuildPreClarification(
+          '천안아산역 지하철 알려줘',
+          shuttleRepository: _FakeShuttleRepository(),
+        ),
+        isNull,
+      );
+    },
+  );
 
   test('현재 위치 출발지 버튼은 답변 카드와 출발지가 다른 시간표 질문에만 만든다', () {
     const ktx = AiNearbyPlace(
@@ -590,12 +583,6 @@ void main() {
       isCampus: true,
       campus: '천안',
       supportsCityBus: true,
-    );
-    const ssangyong = AiNearbyPlace(
-      stationName: '쌍용2동',
-      label: '쌍용2동',
-      distanceMeters: 300,
-      isCampus: false,
     );
     const cheonanStation = AiNearbyPlace(
       stationName: '천안역',
@@ -645,10 +632,10 @@ void main() {
       '천안캠퍼스 출발로 보기',
       '셔틀 막차 몇 시야?\n(천안캠퍼스에서 출발하는 셔틀)',
     ]);
-    expect(ask('시내버스 언제 와?', ktx, bus), [
-      '천안아산역 출발로 보기',
-      '시내버스 언제 와?\n(천안아산역에서 아산캠퍼스 가는 시내버스)',
-    ]);
+    // 시내버스는 서버 AI가 현재 위치가 필요한 질문을 앱에 넘기므로 버튼을 만들지 않는다.
+    for (final q in ['시내버스 언제 와?', '아캠 가는 시내버스 알려줘']) {
+      expect(ask(q, ktx, bus), isNull, reason: q);
+    }
     expect(ask('지하철 언제 와?', cheonanStation, subway), [
       '천안역으로 보기',
       '지하철 언제 와?\n(천안역 1호선 지하철)',
@@ -659,7 +646,6 @@ void main() {
     expect(ask('셔틀 시간표좀', asanCampus, shuttle), isNull);
     expect(ask('아캠에서 천안역 가는 셔틀', ktx, shuttle), isNull);
     expect(ask('천안역 셔틀 시간표', ktx, shuttle), isNull);
-    expect(ask('시내버스 언제 와?', ssangyong, bus), isNull);
     expect(ask('지하철 언제 와?', ktx, subway), isNull);
     for (final q in ['셔틀에 지갑 두고 내렸어', '셔틀 현금 돼?', '외부인도 셔틀 탈 수 있어?']) {
       expect(ask(q, ktx, shuttle), isNull, reason: q);
@@ -679,98 +665,93 @@ void main() {
   });
 
   for (final quotaExhausted in [false, true]) {
-    testWidgets(
-      '현재 위치는 AI 서버로 보내지 않고, 출발지 버튼은 앱이 직접 답한다'
-      '${quotaExhausted ? ' (한도 소진)' : ''}',
-      (tester) async {
-        final sent = <String>[];
-        final mockHttp = http_testing.MockClient((request) async {
-          if (request.url.path == '/api/app-config') {
-            return http.Response(jsonEncode({'ai_enabled': true}), 200);
-          }
-          if (request.url.path == '/api/ai/quota') {
-            return http.Response(
-              jsonEncode({
-                'daily_limit': 100,
-                'daily_used': quotaExhausted ? 100 : 1,
-                'daily_remaining': quotaExhausted ? 0 : 99,
-              }),
-              200,
-            );
-          }
-          sent.add('${request.url} ${request.headers} ${request.body}');
-          // 서버가 거절하면 기기 내 AI가 기본 출발지로 답한다.
+    testWidgets('현재 위치는 AI 서버로 보내지 않고, 출발지 버튼은 앱이 직접 답한다'
+        '${quotaExhausted ? ' (한도 소진)' : ''}', (tester) async {
+      final sent = <String>[];
+      final mockHttp = http_testing.MockClient((request) async {
+        if (request.url.path == '/api/app-config') {
+          return http.Response(jsonEncode({'ai_enabled': true}), 200);
+        }
+        if (request.url.path == '/api/ai/quota') {
           return http.Response(
             jsonEncode({
-              'detail': {'code': 'daily_limit', 'fallback_hint': 'on_device'},
+              'daily_limit': 100,
+              'daily_used': quotaExhausted ? 100 : 1,
+              'daily_remaining': quotaExhausted ? 0 : 99,
             }),
-            429,
+            200,
           );
-        });
-        final vm = Get.put(
-          AiChatViewModel(
-            client: HybridHsroAiClient(
-              serverClient: ServerHsroAiClient(
-                httpClient: mockHttp,
-                appConfigRepository: AppConfigRepository(
-                  client: mockHttp,
-                  baseUrl: 'http://127.0.0.1:8000',
-                ),
+        }
+        sent.add('${request.url} ${request.headers} ${request.body}');
+        // 서버가 거절하면 기기 내 AI가 기본 출발지로 답한다.
+        return http.Response(
+          jsonEncode({
+            'detail': {'code': 'daily_limit', 'fallback_hint': 'on_device'},
+          }),
+          429,
+        );
+      });
+      final vm = Get.put(
+        AiChatViewModel(
+          client: HybridHsroAiClient(
+            serverClient: ServerHsroAiClient(
+              httpClient: mockHttp,
+              appConfigRepository: AppConfigRepository(
+                client: mockHttp,
                 baseUrl: 'http://127.0.0.1:8000',
-                installIdProvider: () async => 'test-install-uuid',
-                campusProvider: () => '아산',
               ),
-              onDeviceClient: _FakeAiClient(available: true),
+              baseUrl: 'http://127.0.0.1:8000',
+              installIdProvider: () async => 'test-install-uuid',
+              campusProvider: () => '아산',
             ),
-            shuttleRepository: _FakeShuttleRepository(),
-            nowProvider: () => DateTime(2026, 12, 21, 7),
-            positionProvider: () async =>
-                (latitude: 36.7945, longitude: 127.1044),
+            onDeviceClient: _FakeAiClient(available: true),
           ),
-        );
-        await tester.pumpWidget(
-          GetMaterialApp(home: AiChatView(viewModel: vm)),
-        );
+          shuttleRepository: _FakeShuttleRepository(),
+          nowProvider: () => DateTime(2026, 12, 21, 7),
+          positionProvider: () async =>
+              (latitude: 36.7945, longitude: 127.1044),
+        ),
+      );
+      await tester.pumpWidget(GetMaterialApp(home: AiChatView(viewModel: vm)));
+      await tester.pumpAndSettle();
+      expect(vm.isOnDeviceFallbackActive, quotaExhausted);
+
+      // 누르면 그대로 전송되는 추천 질문에도 현재 위치를 넣지 않는다.
+      expect(vm.nearbyPlace.value?.label, '천안아산역');
+      expect(find.textContaining('천안아산역'), findsNothing);
+
+      if (quotaExhausted) {
+        // 되묻는 선택지도 현재 위치가 아니라 기본 캠퍼스를 쓴다.
+        await vm.sendMessage('셔틀 시간표좀');
         await tester.pumpAndSettle();
-        expect(vm.isOnDeviceFallbackActive, quotaExhausted);
+        expect(vm.pendingClarification.value?.question, '아산캠퍼스에서 어디로 가세요?');
+        vm.dismissClarification();
+      }
 
-        // 누르면 그대로 전송되는 추천 질문에도 현재 위치를 넣지 않는다.
-        expect(vm.nearbyPlace.value?.label, '천안아산역');
-        expect(find.textContaining('천안아산역'), findsNothing);
+      await vm.sendMessage('아캠 가는 셔틀 알려줘');
+      await tester.pumpAndSettle();
+      expect(sent.length, 1);
 
-        if (quotaExhausted) {
-          // 되묻는 선택지도 현재 위치가 아니라 기본 캠퍼스를 쓴다.
-          await vm.sendMessage('셔틀 시간표좀');
-          await tester.pumpAndSettle();
-          expect(vm.pendingClarification.value?.question, '아산캠퍼스에서 어디로 가세요?');
-          vm.dismissClarification();
-        }
+      await tester.tap(find.text('천안아산역 출발로 보기'));
+      await tester.pumpAndSettle();
+      expect(sent.length, 1);
+      final card = vm.messages.last.cards.single as AiShuttleJourneyCard;
+      expect(card.origin, '천안아산역(KTX)');
+      expect(card.destination, '아산캠퍼스');
+      expect(vm.messages.last.text, contains('08:20'));
+      expect(vm.messages.last.steps.first.label, '앱에서 직접 조회');
 
-        await vm.sendMessage('아캠 가는 셔틀 알려줘');
-        await tester.pumpAndSettle();
-        expect(sent.length, 1);
-
-        await tester.tap(find.text('천안아산역 출발로 보기'));
-        await tester.pumpAndSettle();
-        expect(sent.length, 1);
-        final card = vm.messages.last.cards.single as AiShuttleJourneyCard;
-        expect(card.origin, '천안아산역(KTX)');
-        expect(card.destination, '아산캠퍼스');
-        expect(vm.messages.last.text, contains('08:20'));
-        expect(vm.messages.last.steps.first.label, '앱에서 직접 조회');
-
-        // 이어서 물어도 버튼으로 본 내용은 기록·문맥에 실리지 않는다.
-        await vm.sendMessage('막차는?');
-        await tester.pumpAndSettle();
-        expect(sent.length, 2);
-        for (final request in sent) {
-          expect(request.contains('천안아산'), isFalse, reason: request);
-          expect(request.contains('KTX'), isFalse, reason: request);
-          expect(request.contains('36.79'), isFalse, reason: request);
-        }
-        expect(sent.last, contains('아캠 가는 셔틀 알려줘'));
-      },
-    );
+      // 이어서 물어도 버튼으로 본 내용은 기록·문맥에 실리지 않는다.
+      await vm.sendMessage('막차는?');
+      await tester.pumpAndSettle();
+      expect(sent.length, 2);
+      for (final request in sent) {
+        expect(request.contains('천안아산'), isFalse, reason: request);
+        expect(request.contains('KTX'), isFalse, reason: request);
+        expect(request.contains('36.79'), isFalse, reason: request);
+      }
+      expect(sent.last, contains('아캠 가는 셔틀 알려줘'));
+    });
   }
 
   test('목적지 없이 역에서 출발하는 셔틀은 그 역에서 갈 수 있는 캠퍼스를 보여 준다', () async {
@@ -788,9 +769,7 @@ void main() {
     expect((card.origin, card.destination), ('천안아산역(KTX)', '아산캠퍼스'));
   });
 
-  testWidgets('서버 AI가 되물으면 선택지를 띄우고 고른 조건을 원래 질문에 붙여 보낸다', (
-    tester,
-  ) async {
+  testWidgets('서버 AI가 되물으면 선택지를 띄우고 고른 조건을 원래 질문에 붙여 보낸다', (tester) async {
     late final _FakeAiClient server;
     server = _FakeAiClient(
       available: true,
@@ -857,7 +836,9 @@ void main() {
     expect(vm.pendingClarification.value, isNull);
   });
 
-  testWidgets('역질문은 채팅 대신 입력창 위에 뜨고, 선택하거나 짧게 입력하면 완성된 문맥이 전달된다', (tester) async {
+  testWidgets('역질문은 채팅 대신 입력창 위에 뜨고, 선택하거나 짧게 입력하면 완성된 문맥이 전달된다', (
+    tester,
+  ) async {
     final client = _FakeAiClient(
       available: true,
       streamFactory: (_, __) => Stream.value('오전 7시 40분 출발이에요.'),
@@ -868,9 +849,7 @@ void main() {
         shuttleRepository: _FakeShuttleRepository(),
       ),
     );
-    await tester.pumpWidget(
-      GetMaterialApp(home: AiChatView(viewModel: vm)),
-    );
+    await tester.pumpWidget(GetMaterialApp(home: AiChatView(viewModel: vm)));
     await tester.pumpAndSettle();
 
     await vm.sendMessage('셔틀 시간표좀');
@@ -890,10 +869,7 @@ void main() {
     expect(vm.pendingClarification.value, isNull);
     // A안: 사용자가 입력한 원래 말풍선은 그대로 유지하고, 전송 프롬프트에만 선택 조건을 결합한다.
     expect(vm.messages.first.text, '셔틀 시간표좀');
-    expect(
-      client.receivedPrompts.last,
-      '셔틀 시간표좀\n(아산캠퍼스에서 천안역 가는 셔틀)',
-    );
+    expect(client.receivedPrompts.last, '셔틀 시간표좀\n(아산캠퍼스에서 천안역 가는 셔틀)');
 
     // 새 대화에서 복잡한 시간 조건이 포함된 질문도 원문을 그대로 보존하고 5시간 뒤 오프셋까지 계산된다.
     await vm.clearConversation();
@@ -920,10 +896,7 @@ void main() {
     expect(vm.pendingClarification.value, isNotNull);
     await vm.sendMessage('천캠');
     expect(vm.pendingClarification.value, isNull);
-    expect(
-      client.receivedPrompts.last,
-      '셔틀 시간표좀\n(아산캠퍼스에서 천안캠퍼스 가는 셔틀)',
-    );
+    expect(client.receivedPrompts.last, '셔틀 시간표좀\n(아산캠퍼스에서 천안캠퍼스 가는 셔틀)');
 
     // 새 대화에서 닫기 버튼을 누르면 역질문 창과 미완료 질문 말풍선이 함께 정리된다.
     await vm.clearConversation();
@@ -1032,123 +1005,126 @@ void main() {
     );
   });
 
-  test('get_city_bus는 캠퍼스행(_UP) 요청 시 실시간 위치 모드로 동작하고, 시간표 조건 0건이면 빈 카드를 emit하지 않는다', () async {
-    final cards = <AiInfoCard>[];
-    var currentPrompt = '천안아산역에서 아캠 가는 시내버스 알려줘';
-    final tools = buildHsroAiTools(
-      busTimesLoader: () async => {
-        '순환5_UP': {
-          '출발지': '천안아산역',
-          '종점': '호서대학교 종점 건너',
-          '시간표': ['07:20', '16:30'],
+  test(
+    'get_city_bus는 캠퍼스행(_UP) 요청 시 실시간 위치 모드로 동작하고, 시간표 조건 0건이면 빈 카드를 emit하지 않는다',
+    () async {
+      final cards = <AiInfoCard>[];
+      var currentPrompt = '천안아산역에서 아캠 가는 시내버스 알려줘';
+      final tools = buildHsroAiTools(
+        busTimesLoader: () async => {
+          '순환5_UP': {
+            '출발지': '천안아산역',
+            '종점': '호서대학교 종점 건너',
+            '시간표': ['07:20', '16:30'],
+          },
+          '1000_UP': {
+            '출발지': '탕정면사무소 지중해마을',
+            '종점': '호서대학교종점 건너',
+            '시간표': ['07:00', '16:00'],
+          },
+          '810_UP': {
+            '출발지': '아산시외버스터미널(환승정류장)',
+            '종점': '호서대학교종점 건너',
+            '시간표': ['08:40'],
+          },
         },
-        '1000_UP': {
-          '출발지': '탕정면사무소 지중해마을',
-          '종점': '호서대학교종점 건너',
-          '시간표': ['07:00', '16:00'],
+        cityBusLiveFetcher: () async => {
+          '순환5_UP': [
+            Bus(
+              vehicleNo: '충남70자1001',
+              latitude: 0,
+              longitude: 0,
+              stationName: '천안아산역',
+              nodeOrd: 1,
+            ),
+          ],
+          '1000_UP': [
+            // 아산역 건너(index 2, nodeOrd 18) 전인 불당중흥2차프라디움(index 0, nodeOrd 15) -> 2정거장 전 (15->17->18 결번 무시)
+            Bus(
+              vehicleNo: '충남70자2001',
+              latitude: 0,
+              longitude: 0,
+              stationName: '불당중흥2차프라디움',
+              nodeOrd: 15,
+            ),
+            // 이미 아산역 건너를 지나친 버스는 제외되어야 한다.
+            Bus(
+              vehicleNo: '충남70자2002',
+              latitude: 0,
+              longitude: 0,
+              stationName: '한국표준협회',
+              nodeOrd: 19,
+            ),
+          ],
         },
-        '810_UP': {
-          '출발지': '아산시외버스터미널(환승정류장)',
-          '종점': '호서대학교종점 건너',
-          '시간표': ['08:40'],
-        },
-      },
-      cityBusLiveFetcher: () async => {
-        '순환5_UP': [
-          Bus(
-            vehicleNo: '충남70자1001',
-            latitude: 0,
-            longitude: 0,
-            stationName: '천안아산역',
-            nodeOrd: 1,
-          ),
-        ],
-        '1000_UP': [
-          // 아산역 건너(index 2, nodeOrd 18) 전인 불당중흥2차프라디움(index 0, nodeOrd 15) -> 2정거장 전 (15->17->18 결번 무시)
-          Bus(
-            vehicleNo: '충남70자2001',
-            latitude: 0,
-            longitude: 0,
-            stationName: '불당중흥2차프라디움',
-            nodeOrd: 15,
-          ),
-          // 이미 아산역 건너를 지나친 버스는 제외되어야 한다.
-          Bus(
-            vehicleNo: '충남70자2002',
-            latitude: 0,
-            longitude: 0,
-            stationName: '한국표준협회',
-            nodeOrd: 19,
-          ),
-        ],
-      },
-      cityBusStopsLoader: (routeKey) async {
-        if (routeKey == '순환5_UP') {
+        cityBusStopsLoader: (routeKey) async {
+          if (routeKey == '순환5_UP') {
+            return const [
+              CityBusStopInfo(name: '천안아산역', nodeOrd: 1),
+              CityBusStopInfo(name: '패션1광장', nodeOrd: 2),
+              CityBusStopInfo(name: '호서대학교종점 건너', nodeOrd: 42),
+            ];
+          }
           return const [
-            CityBusStopInfo(name: '천안아산역', nodeOrd: 1),
-            CityBusStopInfo(name: '패션1광장', nodeOrd: 2),
-            CityBusStopInfo(name: '호서대학교종점 건너', nodeOrd: 42),
+            CityBusStopInfo(name: '불당중흥2차프라디움', nodeOrd: 15),
+            CityBusStopInfo(name: '호수공원', nodeOrd: 17),
+            CityBusStopInfo(name: '아산역 건너', nodeOrd: 18),
+            CityBusStopInfo(name: '한국표준협회', nodeOrd: 19),
+            CityBusStopInfo(name: '호서대학교종점 건너', nodeOrd: 39),
           ];
-        }
-        return const [
-          CityBusStopInfo(name: '불당중흥2차프라디움', nodeOrd: 15),
-          CityBusStopInfo(name: '호수공원', nodeOrd: 17),
-          CityBusStopInfo(name: '아산역 건너', nodeOrd: 18),
-          CityBusStopInfo(name: '한국표준협회', nodeOrd: 19),
-          CityBusStopInfo(name: '호서대학교종점 건너', nodeOrd: 39),
-        ];
-      },
-      nowProvider: () => DateTime(2026, 12, 21, 6, 10),
-      onCard: cards.add,
-      currentUserMessageProvider: () => currentPrompt,
-    );
-    final busTool = tools.firstWhere((t) => t.name == 'get_city_bus');
+        },
+        nowProvider: () => DateTime(2026, 12, 21, 6, 10),
+        onCard: cards.add,
+        currentUserMessageProvider: () => currentPrompt,
+      );
+      final busTool = tools.firstWhere((t) => t.name == 'get_city_bus');
 
-    // 모델이 origin/destination을 누락해도 원본 문장("천안아산역에서 아캠")으로 복원한다.
-    final liveRes = await busTool.onCall({}) as Map<String, dynamic>;
-    expect(liveRes['mode'], 'live_location');
-    expect(liveRes['direction'], '캠퍼스행');
-    expect(liveRes['liveCount'], 2);
-    final liveBuses = liveRes['liveBuses'] as List;
-    expect((liveBuses[0] as Map)['routeName'], '순환5');
-    expect((liveBuses[0] as Map)['stopsUntilTarget'], 0);
-    expect((liveBuses[1] as Map)['routeName'], '1000');
-    expect((liveBuses[1] as Map)['stopsUntilTarget'], 2);
-    expect((liveBuses[1] as Map)['status'], '아산역 건너까지 2정거장 전');
+      // 모델이 origin/destination을 누락해도 원본 문장("천안아산역에서 아캠")으로 복원한다.
+      final liveRes = await busTool.onCall({}) as Map<String, dynamic>;
+      expect(liveRes['mode'], 'live_location');
+      expect(liveRes['direction'], '캠퍼스행');
+      expect(liveRes['liveCount'], 2);
+      final liveBuses = liveRes['liveBuses'] as List;
+      expect((liveBuses[0] as Map)['routeName'], '순환5');
+      expect((liveBuses[0] as Map)['stopsUntilTarget'], 0);
+      expect((liveBuses[1] as Map)['routeName'], '1000');
+      expect((liveBuses[1] as Map)['stopsUntilTarget'], 2);
+      expect((liveBuses[1] as Map)['status'], '아산역 건너까지 2정거장 전');
 
-    // 카드에도 실시간 위치 모드와 정방향 헤더용 필드가 담긴다.
-    final card = cards.single as AiCityBusCard;
-    expect(card.locationMode, isTrue);
-    expect(card.isHeadingToCampus, isTrue);
-    expect(card.departureOrigin, '천안아산역');
-    expect(card.livePositions.length, 2);
+      // 카드에도 실시간 위치 모드와 정방향 헤더용 필드가 담긴다.
+      final card = cards.single as AiCityBusCard;
+      expect(card.locationMode, isTrue);
+      expect(card.isHeadingToCampus, isTrue);
+      expect(card.departureOrigin, '천안아산역');
+      expect(card.livePositions.length, 2);
 
-    // 명시적 시간표 질의("afterTime: 16:00")에서는 시간표 모드로 동작하고 first/last 방해 필드가 없다.
-    currentPrompt = '천안아산역에서 아캠 가는 오후 4시 이후 시내버스';
-    cards.clear();
-    final timeRes =
-        await busTool.onCall({
-              'origin': '천안아산역',
-              'destination': '아산캠퍼스',
-              'afterTime': '16:00',
-            })
-            as Map<String, dynamic>;
-    expect(timeRes.containsKey('firstDeparture'), isFalse);
-    expect(timeRes.containsKey('lastDeparture'), isFalse);
-    expect((timeRes['selected'] as Map)['routeName'], '순환5');
-    expect((timeRes['selected'] as Map)['departureTime'], '16:30');
-    expect(cards.length, 1);
+      // 명시적 시간표 질의("afterTime: 16:00")에서는 시간표 모드로 동작하고 first/last 방해 필드가 없다.
+      currentPrompt = '천안아산역에서 아캠 가는 오후 4시 이후 시내버스';
+      cards.clear();
+      final timeRes =
+          await busTool.onCall({
+                'origin': '천안아산역',
+                'destination': '아산캠퍼스',
+                'afterTime': '16:00',
+              })
+              as Map<String, dynamic>;
+      expect(timeRes.containsKey('firstDeparture'), isFalse);
+      expect(timeRes.containsKey('lastDeparture'), isFalse);
+      expect((timeRes['selected'] as Map)['routeName'], '순환5');
+      expect((timeRes['selected'] as Map)['departureTime'], '16:30');
+      expect(cards.length, 1);
 
-    // 0건인 시간표 조건에서는 카드를 추가로 emit하지 않는다.
-    cards.clear();
-    currentPrompt = '천안아산역에서 아캠 가는 23:00 이후 시내버스';
-    await busTool.onCall({
-      'origin': '천안아산역',
-      'destination': '아산캠퍼스',
-      'afterTime': '23:00',
-    });
-    expect(cards, isEmpty);
-  });
+      // 0건인 시간표 조건에서는 카드를 추가로 emit하지 않는다.
+      cards.clear();
+      currentPrompt = '천안아산역에서 아캠 가는 23:00 이후 시내버스';
+      await busTool.onCall({
+        'origin': '천안아산역',
+        'destination': '아산캠퍼스',
+        'afterTime': '23:00',
+      });
+      expect(cards, isEmpty);
+    },
+  );
 
   testWidgets('시내버스 실시간 위치 카드는 출발지→캠퍼스 헤더와 정거장 수를 표시하고 환각을 교정한다', (
     tester,
@@ -1185,10 +1161,7 @@ void main() {
     await tester.pumpWidget(
       GetMaterialApp(
         home: Scaffold(
-          body: AiInfoCardView(
-            card: liveCard,
-            onReverseShuttle: (_) async {},
-          ),
+          body: AiInfoCardView(card: liveCard, onReverseShuttle: (_) async {}),
         ),
       ),
     );
@@ -1412,10 +1385,7 @@ void main() {
       '정류장까지 15분 걸리는데 천안역 가는 다음 차',
       nowProvider: () => DateTime(2026, 12, 21, 15, 46),
     );
-    expect(
-      withOffset,
-      '정류장까지 15분 걸리는데 천안역 가는 다음 차\n(계산 기준: 16:01 이후 출발)',
-    );
+    expect(withOffset, '정류장까지 15분 걸리는데 천안역 가는 다음 차\n(계산 기준: 16:01 이후 출발)');
   });
 
   test('get_subway는 천안아산역·KTX 요청을 아산역으로 변환하고 아산·천안 외 역은 안내한다', () async {
@@ -1447,8 +1417,7 @@ void main() {
     // 아산·천안 외 역 요청 시 서버를 호출하지 않고 지원 역 선택 버튼을 제시한다.
     cards.clear();
     final unsupported =
-        await subwayTool.onCall({'stationName': '배방역'})
-            as Map<String, dynamic>;
+        await subwayTool.onCall({'stationName': '배방역'}) as Map<String, dynamic>;
     expect(unsupported['supported'], isFalse);
     expect(cards, isEmpty);
     expect(repo.requestedStations.length, 4);
@@ -1468,9 +1437,7 @@ void main() {
         shuttleRepository: _FakeShuttleRepository(),
       ),
     );
-    await tester.pumpWidget(
-      GetMaterialApp(home: AiChatView(viewModel: vm)),
-    );
+    await tester.pumpWidget(GetMaterialApp(home: AiChatView(viewModel: vm)));
     await tester.pump();
 
     unawaited(vm.sendMessage('아산캠퍼스에서 천안역 가는 셔틀 알려줘'));
@@ -1516,55 +1483,58 @@ void main() {
     expect(find.text('아산캠퍼스 → 천안역'), findsOneWidget);
   });
 
-  test('resolveKoreanDate와 parseShuttleConstraints가 요일·상대시각·도착마감을 정확히 계산한다', () {
-    final monday = DateTime(2026, 12, 21, 13, 0); // 월요일 13:00
+  test(
+    'resolveKoreanDate와 parseShuttleConstraints가 요일·상대시각·도착마감을 정확히 계산한다',
+    () {
+      final monday = DateTime(2026, 12, 21, 13, 0); // 월요일 13:00
 
-    // 요일 계산: 월요일 기준 토요일=12/26, 다음 주 수요일=12/30
-    expect(resolveKoreanDate('토요일 셔틀', monday)?.dateStr, '2026-12-26');
-    expect(resolveKoreanDate('이번 주 토요일', monday)?.dateStr, '2026-12-26');
-    expect(resolveKoreanDate('다음 주 수요일', monday)?.dateStr, '2026-12-30');
-    expect(resolveKoreanDate('모레 첫차', monday)?.dateStr, '2026-12-23');
-    expect(resolveKoreanDate('1월 2일 셔틀', monday)?.dateStr, '2027-01-02');
+      // 요일 계산: 월요일 기준 토요일=12/26, 다음 주 수요일=12/30
+      expect(resolveKoreanDate('토요일 셔틀', monday)?.dateStr, '2026-12-26');
+      expect(resolveKoreanDate('이번 주 토요일', monday)?.dateStr, '2026-12-26');
+      expect(resolveKoreanDate('다음 주 수요일', monday)?.dateStr, '2026-12-30');
+      expect(resolveKoreanDate('모레 첫차', monday)?.dateStr, '2026-12-23');
+      expect(resolveKoreanDate('1월 2일 셔틀', monday)?.dateStr, '2027-01-02');
 
-    // 구어체 시각("2시 반", "세 시")
-    expect(
-      parseKoreanClock(monday, '2시 반', now: monday, inferCampusAmPm: true),
-      DateTime(2026, 12, 21, 14, 30),
-    );
-    expect(
-      parseKoreanClock(monday, '세 시', now: monday, inferCampusAmPm: true),
-      DateTime(2026, 12, 21, 15, 0),
-    );
+      // 구어체 시각("2시 반", "세 시")
+      expect(
+        parseKoreanClock(monday, '2시 반', now: monday, inferCampusAmPm: true),
+        DateTime(2026, 12, 21, 14, 30),
+      );
+      expect(
+        parseKoreanClock(monday, '세 시', now: monday, inferCampusAmPm: true),
+        DateTime(2026, 12, 21, 15, 0),
+      );
 
-    // "15분 걸리는데", "75분 수업 끝나고", "2시 수업 75분짜리 끝나고"
-    final walk = parseShuttleConstraints('정류장까지 15분 걸리는데 다음 차 언제야?', monday);
-    expect(walk.afterTime, '13:15');
-    expect(walk.intent, ShuttleQueryIntent.next);
+      // "15분 걸리는데", "75분 수업 끝나고", "2시 수업 75분짜리 끝나고"
+      final walk = parseShuttleConstraints('정류장까지 15분 걸리는데 다음 차 언제야?', monday);
+      expect(walk.afterTime, '13:15');
+      expect(walk.intent, ShuttleQueryIntent.next);
 
-    final classEnd = parseShuttleConstraints('75분 수업 끝나고 천안역 가는 셔틀', monday);
-    expect(classEnd.afterTime, '14:15');
+      final classEnd = parseShuttleConstraints('75분 수업 끝나고 천안역 가는 셔틀', monday);
+      expect(classEnd.afterTime, '14:15');
 
-    final scheduledClass = parseShuttleConstraints(
-      '2시 수업 75분짜리 끝나고 천안아산역 가는 차',
-      monday,
-    );
-    expect(scheduledClass.afterTime, '15:15');
+      final scheduledClass = parseShuttleConstraints(
+        '2시 수업 75분짜리 끝나고 천안아산역 가는 차',
+        monday,
+      );
+      expect(scheduledClass.afterTime, '15:15');
 
-    // 도착 마감("3시까지 도착", "2시 반 KTX 10분 전까지 도착")
-    final arrive3 = parseShuttleConstraints(
-      '3시까지 천안아산역 도착하려면 몇 시 차 타야 돼?',
-      monday,
-    );
-    expect(arrive3.intent, ShuttleQueryIntent.arriveBy);
-    expect(arrive3.arriveBy, '15:00');
+      // 도착 마감("3시까지 도착", "2시 반 KTX 10분 전까지 도착")
+      final arrive3 = parseShuttleConstraints(
+        '3시까지 천안아산역 도착하려면 몇 시 차 타야 돼?',
+        monday,
+      );
+      expect(arrive3.intent, ShuttleQueryIntent.arriveBy);
+      expect(arrive3.arriveBy, '15:00');
 
-    final ktxBuf = parseShuttleConstraints(
-      '2시 반 KTX 타야 하는데 10분 전까지 도착하려면?',
-      monday,
-    );
-    expect(ktxBuf.intent, ShuttleQueryIntent.arriveBy);
-    expect(ktxBuf.arriveBy, '14:20');
-  });
+      final ktxBuf = parseShuttleConstraints(
+        '2시 반 KTX 타야 하는데 10분 전까지 도착하려면?',
+        monday,
+      );
+      expect(ktxBuf.intent, ShuttleQueryIntent.arriveBy);
+      expect(ktxBuf.arriveBy, '14:20');
+    },
+  );
 
   test('get_shuttle은 다음차에 첫차/막차를 숨기고, 도착마감 역산·요일 교차검증을 수행한다', () async {
     final repo = _FakeShuttleRepository();
@@ -1649,7 +1619,10 @@ void main() {
         '공휴일이라 안 다녀요.',
         '내일은 휴무예요.',
       ]) {
-        final result = verifyAnswerAgainstCards(modelText: answer, cards: [card]);
+        final result = verifyAnswerAgainstCards(
+          modelText: answer,
+          cards: [card],
+        );
         expect(result.corrected, isFalse, reason: answer);
         expect(result.text, answer);
       }
@@ -1664,63 +1637,66 @@ void main() {
     }
   });
 
-  test('verifyAnswerAgainstCards는 정확한 LLM 답변은 유지하고 환각·불일치 시각은 카드 기준으로 교정한다', () {
-    const card = AiShuttleJourneyCard(
-      origin: '아산캠퍼스',
-      destination: '천안역',
-      dateLabel: '오늘 · 12월 21일(월)',
-      scheduleType: '방학(월-금)',
-      totalCount: 11,
-      lastDeparture: '21:30',
-      journeys: [
-        AiShuttleJourneyItem(
-          departureTime: '07:40',
-          arrivalTime: '08:13',
-          routeName: '천안역 방면',
-          durationMinutes: 33,
-        ),
-        AiShuttleJourneyItem(
-          departureTime: '09:00',
-          arrivalTime: '09:33',
-          routeName: '천안역 방면',
-          durationMinutes: 33,
-        ),
-      ],
-    );
+  test(
+    'verifyAnswerAgainstCards는 정확한 LLM 답변은 유지하고 환각·불일치 시각은 카드 기준으로 교정한다',
+    () {
+      const card = AiShuttleJourneyCard(
+        origin: '아산캠퍼스',
+        destination: '천안역',
+        dateLabel: '오늘 · 12월 21일(월)',
+        scheduleType: '방학(월-금)',
+        totalCount: 11,
+        lastDeparture: '21:30',
+        journeys: [
+          AiShuttleJourneyItem(
+            departureTime: '07:40',
+            arrivalTime: '08:13',
+            routeName: '천안역 방면',
+            durationMinutes: 33,
+          ),
+          AiShuttleJourneyItem(
+            departureTime: '09:00',
+            arrivalTime: '09:33',
+            routeName: '천안역 방면',
+            durationMinutes: 33,
+          ),
+        ],
+      );
 
-    // 1) 자연스럽고 정확한 답변은 원문 유지
-    final ok = verifyAnswerAgainstCards(
-      modelText: '오전 7시 40분에 출발해서 8시 13분에 도착해요.',
-      cards: const [card],
-    );
-    expect(ok.corrected, isFalse);
-    expect(ok.text, '오전 7시 40분에 출발해서 8시 13분에 도착해요.');
+      // 1) 자연스럽고 정확한 답변은 원문 유지
+      final ok = verifyAnswerAgainstCards(
+        modelText: '오전 7시 40분에 출발해서 8시 13분에 도착해요.',
+        cards: const [card],
+      );
+      expect(ok.corrected, isFalse);
+      expect(ok.text, '오전 7시 40분에 출발해서 8시 13분에 도착해요.');
 
-    // 2) 조회 결과에 없는 환각 시각(07:25)은 자동 교정
-    final hallucinated = verifyAnswerAgainstCards(
-      modelText: '오전 7시 25분에 출발하는 셔틀을 타세요.',
-      cards: const [card],
-    );
-    expect(hallucinated.corrected, isTrue);
-    expect(hallucinated.text, contains('07:40'));
-    expect(hallucinated.text, contains('08:13'));
+      // 2) 조회 결과에 없는 환각 시각(07:25)은 자동 교정
+      final hallucinated = verifyAnswerAgainstCards(
+        modelText: '오전 7시 25분에 출발하는 셔틀을 타세요.',
+        cards: const [card],
+      );
+      expect(hallucinated.corrected, isTrue);
+      expect(hallucinated.text, contains('07:40'));
+      expect(hallucinated.text, contains('08:13'));
 
-    // 3) 다음 차(07:40) 대신 막차(21:30)를 말한 경우도 자동 교정
-    final wrongLast = verifyAnswerAgainstCards(
-      modelText: '21:30에 출발하는 셔틀이 있어요.',
-      cards: const [card],
-    );
-    expect(wrongLast.corrected, isTrue);
-    expect(wrongLast.text, contains('07:40'));
+      // 3) 다음 차(07:40) 대신 막차(21:30)를 말한 경우도 자동 교정
+      final wrongLast = verifyAnswerAgainstCards(
+        modelText: '21:30에 출발하는 셔틀이 있어요.',
+        cards: const [card],
+      );
+      expect(wrongLast.corrected, isTrue);
+      expect(wrongLast.text, contains('07:40'));
 
-    // 4) 오전/오후를 반대로 말한 경우도 자동 교정
-    final wrongAmPm = verifyAnswerAgainstCards(
-      modelText: '오후 7시 40분에 출발해요.',
-      cards: const [card],
-    );
-    expect(wrongAmPm.corrected, isTrue);
-    expect(wrongAmPm.text, contains('07:40'));
-  });
+      // 4) 오전/오후를 반대로 말한 경우도 자동 교정
+      final wrongAmPm = verifyAnswerAgainstCards(
+        modelText: '오후 7시 40분에 출발해요.',
+        cards: const [card],
+      );
+      expect(wrongAmPm.corrected, isTrue);
+      expect(wrongAmPm.text, contains('07:40'));
+    },
+  );
 
   testWidgets('ViewModel은 모델이 환각 시각을 스트리밍해도 완료 시 카드 시각과 일치하도록 교정한다', (
     tester,
@@ -1764,49 +1740,30 @@ void main() {
     expect(detectAiToolDomains('고마워'), isEmpty);
     expect(detectAiToolDomains('너 뭐 할 수 있어?'), isEmpty);
 
-    expect(
-      detectAiToolDomains('아산캠퍼스에서 천안아산역 가는 다음 셔틀'),
-      [AiToolDomain.shuttle],
-    );
-    expect(
-      detectAiToolDomains('12월 24일 천안역 가는 셔틀 알려줘'),
-      [AiToolDomain.shuttle],
-    );
-    expect(
-      detectAiToolDomains('정류장까지 15분 걸리는데 천안역 가는 다음 차'),
-      [AiToolDomain.shuttle],
-    );
-    expect(
-      detectAiToolDomains('천안터미널 81번 위치좀'),
-      [AiToolDomain.cityBus],
-    );
-    expect(
-      detectAiToolDomains('천안아산역 1호선 상행 시간표'),
-      [AiToolDomain.subway],
-    );
-    expect(
-      detectAiToolDomains('오늘 아산캠퍼스 비 와?'),
-      [AiToolDomain.weather],
-    );
-    expect(
-      detectAiToolDomains('방학 셔틀 공지 알려줘'),
-      [AiToolDomain.notices],
-    );
-    expect(
-      detectAiToolDomains('천안역 가는 셔틀이랑 오늘 날씨 알려줘'),
-      [AiToolDomain.shuttle, AiToolDomain.weather],
-    );
+    expect(detectAiToolDomains('아산캠퍼스에서 천안아산역 가는 다음 셔틀'), [
+      AiToolDomain.shuttle,
+    ]);
+    expect(detectAiToolDomains('12월 24일 천안역 가는 셔틀 알려줘'), [
+      AiToolDomain.shuttle,
+    ]);
+    expect(detectAiToolDomains('정류장까지 15분 걸리는데 천안역 가는 다음 차'), [
+      AiToolDomain.shuttle,
+    ]);
+    expect(detectAiToolDomains('천안터미널 81번 위치좀'), [AiToolDomain.cityBus]);
+    expect(detectAiToolDomains('천안아산역 1호선 상행 시간표'), [AiToolDomain.subway]);
+    expect(detectAiToolDomains('오늘 아산캠퍼스 비 와?'), [AiToolDomain.weather]);
+    expect(detectAiToolDomains('방학 셔틀 공지 알려줘'), [AiToolDomain.notices]);
+    expect(detectAiToolDomains('천안역 가는 셔틀이랑 오늘 날씨 알려줘'), [
+      AiToolDomain.shuttle,
+      AiToolDomain.weather,
+    ]);
 
-    final shuttleArgs = inferShuttleFallbackArgs(
-      '아산캠퍼스에서 오후 4시 이후 천안역 가는 셔틀',
-    );
+    final shuttleArgs = inferShuttleFallbackArgs('아산캠퍼스에서 오후 4시 이후 천안역 가는 셔틀');
     expect(shuttleArgs['origin'], '아산캠퍼스');
     expect(shuttleArgs['destination'], '천안역');
   });
 
-  testWidgets('모델이 도구 호출 없이 환각 답변을 뱉어도 스트리밍을 숨기고 직접 조회해 복구한다', (
-    tester,
-  ) async {
+  testWidgets('모델이 도구 호출 없이 환각 답변을 뱉어도 스트리밍을 숨기고 직접 조회해 복구한다', (tester) async {
     final controller = StreamController<String>();
     final client = _FakeAiClient(
       available: true,
@@ -1891,36 +1848,39 @@ void main() {
     expect(subVm.messages.last.text, isNot(contains('10분마다')));
   });
 
-  test('resolveNearbyAiPlace와 applyNearbyOriginIfNeeded는 반경 2km 내에서만 안전하게 동작한다', () {
-    // 1) 천안아산역(KTX) 근처 (~100m)
-    final nearKtx = resolveNearbyAiPlace(
-      latitude: 36.7950,
-      longitude: 127.1044,
-    );
-    expect(nearKtx, isNotNull);
-    expect(nearKtx!.label, '천안아산역');
-    expect(nearKtx.campus, '아산');
-    expect(nearKtx.supportsCityBus, isTrue);
+  test(
+    'resolveNearbyAiPlace와 applyNearbyOriginIfNeeded는 반경 2km 내에서만 안전하게 동작한다',
+    () {
+      // 1) 천안아산역(KTX) 근처 (~100m)
+      final nearKtx = resolveNearbyAiPlace(
+        latitude: 36.7950,
+        longitude: 127.1044,
+      );
+      expect(nearKtx, isNotNull);
+      expect(nearKtx!.label, '천안아산역');
+      expect(nearKtx.campus, '아산');
+      expect(nearKtx.supportsCityBus, isTrue);
 
-    // 2) 반경 2km 밖(서울)에서는 null 반환
-    final inSeoul = resolveNearbyAiPlace(
-      latitude: 37.5665,
-      longitude: 126.9780,
-    );
-    expect(inSeoul, isNull);
+      // 2) 반경 2km 밖(서울)에서는 null 반환
+      final inSeoul = resolveNearbyAiPlace(
+        latitude: 37.5665,
+        longitude: 126.9780,
+      );
+      expect(inSeoul, isNull);
 
-    // 3) 위치 맞춤 추천 질문
-    final ktxPrompts = buildLocationAwareQuickPrompts(nearKtx);
-    expect(ktxPrompts.first, '천안아산역에서 아산캠퍼스 가는 다음 셔틀 알려줘');
-    expect(buildLocationAwareQuickPrompts(null).first, '곧 출발하는 셔틀 알려줘');
+      // 3) 위치 맞춤 추천 질문
+      final ktxPrompts = buildLocationAwareQuickPrompts(nearKtx);
+      expect(ktxPrompts.first, '천안아산역에서 아산캠퍼스 가는 다음 셔틀 알려줘');
+      expect(buildLocationAwareQuickPrompts(null).first, '곧 출발하는 셔틀 알려줘');
 
-    // 4) 목적지만 있는 질문은 현재 정류장 자동 대입, 이미 출발지가 있거나 같은 장소면 유지
-    final rewritten = applyNearbyOriginIfNeeded('아캠 가는 셔틀 알려줘', nearKtx);
-    expect(rewritten?.rewrittenPrompt, '천안아산역에서 아캠 가는 셔틀 알려줘');
-    expect(applyNearbyOriginIfNeeded('천안역에서 아캠 가는 셔틀', nearKtx), isNull);
-    expect(applyNearbyOriginIfNeeded('천안아산역 가는 셔틀', nearKtx), isNull);
-    expect(applyNearbyOriginIfNeeded('아캠 가는 셔틀 알려줘', null), isNull);
-  });
+      // 4) 목적지만 있는 질문은 현재 정류장 자동 대입, 이미 출발지가 있거나 같은 장소면 유지
+      final rewritten = applyNearbyOriginIfNeeded('아캠 가는 셔틀 알려줘', nearKtx);
+      expect(rewritten?.rewrittenPrompt, '천안아산역에서 아캠 가는 셔틀 알려줘');
+      expect(applyNearbyOriginIfNeeded('천안역에서 아캠 가는 셔틀', nearKtx), isNull);
+      expect(applyNearbyOriginIfNeeded('천안아산역 가는 셔틀', nearKtx), isNull);
+      expect(applyNearbyOriginIfNeeded('아캠 가는 셔틀 알려줘', null), isNull);
+    },
+  );
 
   testWidgets('현재 위치 반경 내에서는 추천 질문과 역질문 출발지가 자동 반영되고 1탭으로 전환된다', (
     tester,
@@ -1960,9 +1920,7 @@ void main() {
     expect(client.receivedPrompts.last, '천안아산역에서 아캠 가는 셔틀 알려줘');
   });
 
-  testWidgets('디버그 위치 시트에서 프리셋을 고르면 현재 위치와 추천 질문이 즉시 바뀐다', (
-    tester,
-  ) async {
+  testWidgets('디버그 위치 시트에서 프리셋을 고르면 현재 위치와 추천 질문이 즉시 바뀐다', (tester) async {
     final client = _FakeAiClient(available: true);
     final vm = Get.put(
       AiChatViewModel(
@@ -2051,18 +2009,12 @@ void main() {
     // 생각 과정 펼치기 → 컴팩트 토큰 배지 확인 → 답변 정리 단계 탭 → 전체 프롬프트/출력/토큰 요약 확인
     await tester.tap(find.textContaining('앱 정보 1건 확인').last);
     await tester.pumpAndSettle();
-    expect(
-      find.text(composeStep.tokenUsage!.formatCompact()),
-      findsOneWidget,
-    );
+    expect(find.text(composeStep.tokenUsage!.formatCompact()), findsOneWidget);
 
     await tester.tap(find.text('답변 정리 완료'));
     await tester.pumpAndSettle();
     expect(find.text('DEBUG PROMPT / OUTPUT'), findsOneWidget);
-    expect(
-      find.text(composeStep.tokenUsage!.formatSummary()),
-      findsOneWidget,
-    );
+    expect(find.text(composeStep.tokenUsage!.formatSummary()), findsOneWidget);
     expect(find.textContaining('[FULL INPUT PROMPT]'), findsOneWidget);
     expect(find.textContaining('[FULL OUTPUT]'), findsOneWidget);
   });
@@ -2088,7 +2040,17 @@ void main() {
           'data: ${jsonEncode({'id': 'tool_1', 'label': '셔틀 시간표 확인 중', 'status': 'running', 'is_tool': true})}',
           '',
           'event: card',
-          'data: ${jsonEncode({'type': 'shuttle_journey', 'origin': '아산캠퍼스', 'destination': '천안역', 'dateLabel': '오늘 · 12월 24일(목)', 'scheduleType': '방학', 'totalCount': 5, 'journeys': [{'departureTime': '14:20', 'arrivalTime': '14:45', 'routeName': '천안역 방면', 'durationMinutes': 25, 'minutesLeft': 15}]})}',
+          'data: ${jsonEncode({
+            'type': 'shuttle_journey',
+            'origin': '아산캠퍼스',
+            'destination': '천안역',
+            'dateLabel': '오늘 · 12월 24일(목)',
+            'scheduleType': '방학',
+            'totalCount': 5,
+            'journeys': [
+              {'departureTime': '14:20', 'arrivalTime': '14:45', 'routeName': '천안역 방면', 'durationMinutes': 25, 'minutesLeft': 15},
+            ],
+          })}',
           '',
           'event: step',
           'data: ${jsonEncode({'id': 'tool_1', 'label': '셔틀 시간표 확인', 'status': 'done', 'elapsed_ms': 12, 'is_tool': true})}',
@@ -2100,7 +2062,13 @@ void main() {
           'data: ${jsonEncode({'text': '다음 셔틀은 14:20 출발이에요.'})}',
           '',
           'event: done',
-          'data: ${jsonEncode({'text': '아산캠퍼스에서 천안역 가는 다음 셔틀은 14:20 출발이에요.', 'corrected': false, 'usage': {'input_tokens': 780, 'cached_input_tokens': 200, 'output_tokens': 42, 'total_tokens': 822, 'estimated_cost_krw': 0.35, 'cache_hit': false, 'model': 'gemini-3.1-flash-lite'}, 'quota': {'daily_limit': 30, 'daily_used': 1, 'daily_remaining': 29}, 'fallback_hint': 'none'})}',
+          'data: ${jsonEncode({
+            'text': '아산캠퍼스에서 천안역 가는 다음 셔틀은 14:20 출발이에요.',
+            'corrected': false,
+            'usage': {'input_tokens': 780, 'cached_input_tokens': 200, 'output_tokens': 42, 'total_tokens': 822, 'estimated_cost_krw': 0.35, 'cache_hit': false, 'model': 'gemini-3.1-flash-lite'},
+            'quota': {'daily_limit': 30, 'daily_used': 1, 'daily_remaining': 29},
+            'fallback_hint': 'none',
+          })}',
           '',
         ].join('\n');
         return http.Response.bytes(
@@ -2302,29 +2270,20 @@ void main() {
     // 반대로 돌아오는 질문에는 직전 구간을 반전(도착지→출발지)해 자연스럽게 이어받는다.
     await vm.sendMessage('반대로 돌아오는 건?');
     await tester.pumpAndSettle();
-    expect(
-      serverFake.receivedPrompts.last,
-      '반대로 돌아오는 건?\n(천안역에서 아산캠퍼스 가는 셔틀)',
-    );
+    expect(serverFake.receivedPrompts.last, '반대로 돌아오는 건?\n(천안역에서 아산캠퍼스 가는 셔틀)');
     expect(serverFake.lastSyncedRecentContext, contains('셔틀 아산캠퍼스→천안역'));
 
     // 단독 새 주제(지하철)는 되묻지 않고 설정에서 고른 기본 역으로 바로 묻는다.
     await vm.sendMessage('지하철 시간표좀');
     await tester.pumpAndSettle();
     expect(vm.pendingClarification.value, isNull);
-    expect(
-      serverFake.receivedPrompts.last,
-      '지하철 시간표좀\n(아산역 1호선 지하철)',
-    );
+    expect(serverFake.receivedPrompts.last, '지하철 시간표좀\n(아산역 1호선 지하철)');
 
     // 반대로 "내려서 지하철은?" 같은 교차 도메인 연결 질문은 직전 목적지(천안역)를 이어받는다.
     await vm.sendMessage('내려서 지하철은?');
     await tester.pumpAndSettle();
     expect(vm.pendingClarification.value, isNull);
-    expect(
-      serverFake.receivedPrompts.last,
-      '내려서 지하철은?\n(천안역 1호선 지하철)',
-    );
+    expect(serverFake.receivedPrompts.last, '내려서 지하철은?\n(천안역 1호선 지하철)');
   });
 
   testWidgets('서버 AI 모드에서는 상단 우측에 남은 일일 호출 한도 배지가 표시되고 호출 후 갱신된다', (
@@ -3036,10 +2995,7 @@ void main() {
       const [shuttleCard, cityBusCard],
     );
     expect(streaming.segments.length, 3);
-    expect(
-      (streaming.segments[2] as AiInlineTextSegment).text,
-      '시내버스도 있어요',
-    );
+    expect((streaming.segments[2] as AiInlineTextSegment).text, '시내버스도 있어요');
     expect(streaming.trailingCards, [cityBusCard]);
 
     // 같은 타입(셔틀) 카드 2개(천안역 vs 천안아산역)도 각각 논리 키가 달라 순서대로 배치된다.
@@ -3093,11 +3049,7 @@ void main() {
       'totalCount': 7,
       'stations': [
         for (var i = 1; i <= 7; i++)
-          {
-            'id': i,
-            'name': '정류장 $i',
-            'description': '설명 $i',
-          },
+          {'id': i, 'name': '정류장 $i', 'description': '설명 $i'},
       ],
     });
     expect(parsedCard, isA<AiShuttleStationsCard>());
@@ -3128,39 +3080,51 @@ void main() {
     expect(find.text('접기'), findsOneWidget);
   });
 
-  test('AppCheckService는 Firebase 미초기화 시 안전하게 null을 반환하고 ServerHsroAiClient는 토큰 헤더를 첨부한다', () async {
-    expect(await AppCheckService.getToken(), isNull);
+  test(
+    'AppCheckService는 Firebase 미초기화 시 안전하게 null을 반환하고 ServerHsroAiClient는 토큰 헤더를 첨부한다',
+    () async {
+      expect(await AppCheckService.getToken(), isNull);
 
-    final capturedHeaders = <Map<String, String>>[];
-    final mockHttp = http_testing.MockClient.streaming((request, bodyStream) async {
-      capturedHeaders.add(Map<String, String>.from(request.headers));
-      const sse =
-          'event: delta\ndata: {"text":"안녕하세요"}\n\n'
-          'event: done\ndata: {"text":"안녕하세요","corrected":false}\n\n';
-      return http.StreamedResponse(
-        Stream.value(utf8.encode(sse)),
-        200,
-        headers: {'content-type': 'text/event-stream'},
+      final capturedHeaders = <Map<String, String>>[];
+      final mockHttp = http_testing.MockClient.streaming((
+        request,
+        bodyStream,
+      ) async {
+        capturedHeaders.add(Map<String, String>.from(request.headers));
+        const sse =
+            'event: delta\ndata: {"text":"안녕하세요"}\n\n'
+            'event: done\ndata: {"text":"안녕하세요","corrected":false}\n\n';
+        return http.StreamedResponse(
+          Stream.value(utf8.encode(sse)),
+          200,
+          headers: {'content-type': 'text/event-stream'},
+        );
+      });
+
+      final clientWithToken = ServerHsroAiClient(
+        httpClient: mockHttp,
+        baseUrl: 'https://example.test',
+        installIdProvider: () async => 'install-1',
+        appCheckTokenProvider: () async => '  test-app-check-jwt  ',
       );
-    });
+      final chunks = await clientWithToken.generateStream('안녕').toList();
+      expect(chunks.join(), '안녕하세요');
+      expect(
+        capturedHeaders.single['X-Firebase-AppCheck'],
+        'test-app-check-jwt',
+      );
 
-    final clientWithToken = ServerHsroAiClient(
-      httpClient: mockHttp,
-      baseUrl: 'https://example.test',
-      installIdProvider: () async => 'install-1',
-      appCheckTokenProvider: () async => '  test-app-check-jwt  ',
-    );
-    final chunks = await clientWithToken.generateStream('안녕').toList();
-    expect(chunks.join(), '안녕하세요');
-    expect(capturedHeaders.single['X-Firebase-AppCheck'], 'test-app-check-jwt');
-
-    capturedHeaders.clear();
-    final clientWithoutToken = ServerHsroAiClient(
-      httpClient: mockHttp,
-      baseUrl: 'https://example.test',
-      installIdProvider: () async => 'install-1',
-    );
-    await clientWithoutToken.generateStream('안녕').toList();
-    expect(capturedHeaders.single.containsKey('X-Firebase-AppCheck'), isFalse);
-  });
+      capturedHeaders.clear();
+      final clientWithoutToken = ServerHsroAiClient(
+        httpClient: mockHttp,
+        baseUrl: 'https://example.test',
+        installIdProvider: () async => 'install-1',
+      );
+      await clientWithoutToken.generateStream('안녕').toList();
+      expect(
+        capturedHeaders.single.containsKey('X-Firebase-AppCheck'),
+        isFalse,
+      );
+    },
+  );
 }

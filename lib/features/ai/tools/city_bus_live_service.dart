@@ -19,10 +19,14 @@ class CityBusStopInfo {
   const CityBusStopInfo({
     required this.name,
     required this.nodeOrd,
+    this.latitude,
+    this.longitude,
   });
 
   final String name;
   final int nodeOrd;
+  final double? latitude;
+  final double? longitude;
 }
 
 /// 특정 노선·기준 정류장으로 계산된 실시간 버스 1대의 위치 정보.
@@ -149,9 +153,25 @@ List<CityBusLivePosition> buildCityBusLivePositions({
   if (targetIdx < 0) {
     return const [];
   }
+  return buildCityBusLivePositionsAt(
+    routeKey: routeKey,
+    destination: destination,
+    buses: buses,
+    stops: stops,
+    targetIndex: targetIdx,
+  );
+}
 
+/// [stops]의 [targetIndex]번째 정류장으로 접근 중인 버스만 가까운 순으로 계산한다.
+List<CityBusLivePosition> buildCityBusLivePositionsAt({
+  required String routeKey,
+  required String destination,
+  required List<Bus> buses,
+  required List<CityBusStopInfo> stops,
+  required int targetIndex,
+}) {
   final routeName = routeKey.split('_')[0];
-  final targetStopName = stops[targetIdx].name;
+  final targetStopName = stops[targetIndex].name;
 
   final results = <CityBusLivePosition>[];
   for (final bus in buses) {
@@ -174,7 +194,7 @@ List<CityBusLivePosition> buildCityBusLivePositions({
 
     // 정류장 순서를 매칭할 수 없거나 이미 기준 정류장을 지나친 버스는 제외한다.
     if (busIdx == null) continue;
-    final diff = targetIdx - busIdx;
+    final diff = targetIndex - busIdx;
     if (diff < 0) continue;
 
     final statusLabel = diff == 0
@@ -223,7 +243,14 @@ Future<List<CityBusStopInfo>> defaultCityBusStopsLoader(
       final name = item['nodenm']?.toString().trim() ?? '';
       final ord = int.tryParse(item['nodeord']?.toString() ?? '');
       if (name.isEmpty || ord == null) continue;
-      parsed.add(CityBusStopInfo(name: name, nodeOrd: ord));
+      parsed.add(
+        CityBusStopInfo(
+          name: name,
+          nodeOrd: ord,
+          latitude: double.tryParse(item['gpslati']?.toString() ?? ''),
+          longitude: double.tryParse(item['gpslong']?.toString() ?? ''),
+        ),
+      );
     }
     parsed.sort((a, b) => a.nodeOrd.compareTo(b.nodeOrd));
     _stopsCache[routeKey] = parsed;

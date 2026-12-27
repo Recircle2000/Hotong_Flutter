@@ -10,6 +10,7 @@ import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/services/ai_service.dart';
 import 'package:hsro/features/ai/tools/ai_tool_common.dart';
+import 'package:hsro/features/ai/tools/city_bus_nearby.dart';
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
 import 'package:hsro/features/notice/models/emergency_notice_model.dart';
 import 'package:hsro/features/notice/models/notice_model.dart';
@@ -319,6 +320,7 @@ class ServerHsroAiClient extends HsroAiClient {
   String? _recentContext;
   AiTokenUsage? _lastTurnUsage;
   String? _correctedText;
+  AiNearbyCityBusQuery? _nearbyCityBusQuery;
   AiDailyQuota? _latestQuota;
   String? _cachedInstallId;
   bool _cancelled = false;
@@ -357,6 +359,13 @@ class ServerHsroAiClient extends HsroAiClient {
     final text = _correctedText;
     _correctedText = null;
     return text;
+  }
+
+  @override
+  AiNearbyCityBusQuery? consumeNearbyCityBusQuery() {
+    final query = _nearbyCityBusQuery;
+    _nearbyCityBusQuery = null;
+    return query;
   }
 
   @override
@@ -460,6 +469,7 @@ class ServerHsroAiClient extends HsroAiClient {
     _cancelled = false;
     _lastTurnUsage = null;
     _correctedText = null;
+    _nearbyCityBusQuery = null;
 
     final installId = await _resolveInstallId();
     final campus = (_campusProvider ?? () => resolveAiCampus(null))();
@@ -507,6 +517,9 @@ class ServerHsroAiClient extends HsroAiClient {
         'Content-Type': 'application/json',
         'X-Install-Id': installId,
         'Accept': 'text/event-stream',
+        // 앱이 이어받을 수 있는 질문의 버전 표시(1: 현재 위치 시내버스).
+        // 위치나 권한은 담지 않는다.
+        'X-AI-Local-Lookup': '1',
         if (appCheckToken != null && appCheckToken.trim().isNotEmpty)
           'X-Firebase-AppCheck': appCheckToken.trim(),
       };
@@ -641,6 +654,9 @@ class ServerHsroAiClient extends HsroAiClient {
         case 'clarification':
           final clarification = _parseClarification(payload);
           if (clarification != null) _onClarification?.call(clarification);
+          return null;
+        case 'local_lookup':
+          _nearbyCityBusQuery ??= AiNearbyCityBusQuery.fromServer(payload);
           return null;
         case 'delta':
           final delta = payload['text']?.toString() ?? '';
@@ -869,6 +885,10 @@ class HybridHsroAiClient extends HsroAiClient {
   @override
   String? consumeCorrectedText() =>
       _usingServerForTurn ? _server.consumeCorrectedText() : null;
+
+  @override
+  AiNearbyCityBusQuery? consumeNearbyCityBusQuery() =>
+      _usingServerForTurn ? _server.consumeNearbyCityBusQuery() : null;
 
   @override
   AiDailyQuota? get latestQuota =>

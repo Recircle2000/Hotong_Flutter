@@ -182,6 +182,7 @@ class AiChatMessage {
     required this.createdAt,
     this.effectivePrompt,
     this.keepOnDevice = false,
+    this.serverHistoryText,
     this.isError = false,
     this.isThinking = false,
     this.steps = const [],
@@ -201,6 +202,9 @@ class AiChatMessage {
 
   /// 기기 안에서만 처리한 대화. 현재 위치가 담겼을 수 있어 AI 서버로 보내는 기록·문맥에서 뺀다.
   final bool keepOnDevice;
+
+  /// [keepOnDevice]인 답변 대신 AI 서버 기록에 남길 문장. 정류장 이름이나 시각을 넣지 않는다.
+  final String? serverHistoryText;
   final bool isError;
   final bool isThinking;
   final List<AiThoughtStep> steps;
@@ -213,6 +217,7 @@ class AiChatMessage {
     String? text,
     String? effectivePrompt,
     bool? keepOnDevice,
+    String? serverHistoryText,
     bool? isError,
     bool? isThinking,
     List<AiThoughtStep>? steps,
@@ -228,6 +233,7 @@ class AiChatMessage {
       createdAt: createdAt,
       effectivePrompt: effectivePrompt ?? this.effectivePrompt,
       keepOnDevice: keepOnDevice ?? this.keepOnDevice,
+      serverHistoryText: serverHistoryText ?? this.serverHistoryText,
       isError: isError ?? this.isError,
       isThinking: isThinking ?? this.isThinking,
       steps: steps ?? this.steps,
