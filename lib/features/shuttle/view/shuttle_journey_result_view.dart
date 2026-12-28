@@ -7,6 +7,7 @@ import 'package:get/get.dart';
 import 'package:hsro/features/shuttle/models/shuttle_models.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_date_picker.dart';
 import 'package:hsro/shared/widgets/app_bar_route_title.dart';
 import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:hsro/shared/widgets/ios_platform_fields.dart';
@@ -353,7 +354,7 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
   Widget _buildAndroidDateSelector(BuildContext context) {
     return Semantics(
       button: true,
-      label: '탑승일 ${_formatDate(_displayDate)}, 날짜 변경',
+      label: '탑승일 ${formatShuttleDateLabel(_displayDate)}, 날짜 변경',
       excludeSemantics: true,
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
@@ -368,7 +369,7 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     // 글자는 Flutter가 그리고, 그 위에 투명한 iOS 날짜 선택기를 줄 전체 크기로
     // 덮어 아이콘·요일·화살표 어디를 눌러도 달력이 열리게 한다.
     return Semantics(
-      label: '탑승일 ${_formatDate(_displayDate)}',
+      label: '탑승일 ${formatShuttleDateLabel(_displayDate)}',
       child: Stack(
         children: [
           ExcludeSemantics(child: _buildDateLabelRow(context)),
@@ -376,8 +377,8 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
             child: IOSCompactDatePickerField(
               key: ValueKey('journey_date_$_displayDate'),
               initialDate: current,
-              minimumDate: _minimumSelectableDate(),
-              maximumDate: _maximumSelectableDate(),
+              minimumDate: minimumShuttleDate,
+              maximumDate: maximumShuttleDate,
               onDateChanged: _applySelectedDate,
               fillTapArea: true,
               height: 44,
@@ -406,7 +407,7 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
                   text: DateFormat('M월 d일 ').format(date),
                   children: [
                     TextSpan(
-                      text: '(${_weekday(date)})',
+                      text: '(${shuttleWeekday(date)})',
                       style: TextStyle(
                         fontWeight: FontWeight.w500,
                         color: hintColor,
@@ -1163,22 +1164,12 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
     return parts.length >= 2 ? '${parts[0]}:${parts[1]}' : value;
   }
 
-  String _weekday(DateTime date) =>
-      const ['월', '화', '수', '목', '금', '토', '일'][date.weekday - 1];
-
   // 화면 읽기 프로그램이 "09:15"를 시각으로 읽도록 바꾼다.
   String _spokenTime(String value) {
     final parts = value.split(':');
     if (parts.length < 2) return value;
     return '${int.tryParse(parts[0]) ?? parts[0]}시 '
         '${int.tryParse(parts[1]) ?? parts[1]}분';
-  }
-
-  String _formatDate(String value) {
-    final date = DateFormat('yyyy-MM-dd').parse(value);
-    const weekdays = ['월', '화', '수', '목', '금', '토', '일'];
-    return '${DateFormat('yyyy년 MM월 dd일').format(date)} '
-        '(${weekdays[date.weekday - 1]})';
   }
 
   // [showSkeleton]은 날짜를 바꿀 때만 켠다. 당겨서 새로고침은 기존 표시만 쓴다.
@@ -1217,31 +1208,8 @@ class _ShuttleJourneyResultViewState extends State<ShuttleJourneyResultView> {
   }
 
   Future<void> _selectDate() async {
-    final current = DateFormat('yyyy-MM-dd').parse(_displayDate);
-    final selected = await showDatePicker(
-      context: context,
-      initialDate: current,
-      firstDate: _minimumSelectableDate(),
-      lastDate: _maximumSelectableDate(),
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: const ColorScheme.light(primary: _shuttleColor),
-        ),
-        child: child!,
-      ),
-    );
-    if (selected == null) return;
-    await _applySelectedDate(selected);
-  }
-
-  DateTime _minimumSelectableDate() {
-    final date = DateTime.now().subtract(const Duration(days: 365));
-    return DateTime(date.year, date.month, date.day);
-  }
-
-  DateTime _maximumSelectableDate() {
-    final date = DateTime.now().add(const Duration(days: 365));
-    return DateTime(date.year, date.month, date.day);
+    final selected = await showShuttleDatePicker(context, _displayDate);
+    if (selected != null) await _applySelectedDate(selected);
   }
 
   Future<void> _applySelectedDate(DateTime selected) async {

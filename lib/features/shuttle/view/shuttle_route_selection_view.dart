@@ -16,6 +16,7 @@ import 'package:hsro/features/shuttle/view/shuttle_schedule_view.dart';
 import 'package:hsro/features/shuttle/view/shuttle_station_map_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
 import 'package:hsro/features/shuttle/widgets/favorite_journey_edit_sheet.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_date_picker.dart';
 import 'package:hsro/features/shuttle/widgets/shuttle_station_picker.dart';
 import 'package:hsro/shared/widgets/ios_platform_fields.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
@@ -1141,7 +1142,7 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
       initialData: DateTime.now(),
       builder: (context, snapshot) {
         final now = snapshot.data ?? DateTime.now();
-        final dayOfWeek = _getDayOfWeekString(now);
+        final dayOfWeek = shuttleWeekday(now);
         final timeString = DateFormat('HH:mm').format(now);
         final brightness = Theme.of(context).brightness;
         final backgroundColor = brightness == Brightness.dark
@@ -1309,56 +1310,18 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
   Widget _buildIOSDateSelector(BuildContext context) {
     return _buildDateSection(
       context,
-      center: Obx(() {
-        final selectedDate = _getSelectedDateOrToday();
-        final weekdayLabel = '(${_getDayOfWeekString(selectedDate)})';
-
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final availablePickerWidth = constraints.maxWidth - 44;
-            final pickerWidth = availablePickerWidth <= 0
-                ? constraints.maxWidth
-                : (availablePickerWidth < 210 ? availablePickerWidth : 210.0);
-
-            return Stack(
-              children: [
-                Center(
-                  child: SizedBox(
-                    width: pickerWidth,
-                    child: IOSCompactDatePickerField(
-                      key: ValueKey(viewModel.selectedDate.value),
-                      initialDate: selectedDate,
-                      minimumDate: _getMinimumSelectableDate(),
-                      maximumDate: _getMaximumSelectableDate(),
-                      onDateChanged: (date) {
-                        viewModel.selectDate(
-                          DateFormat('yyyy-MM-dd').format(date),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                Positioned(
-                  right: 4,
-                  top: 0,
-                  bottom: 0,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      weekdayLabel,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        color: Theme.of(context).hintColor,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      }),
+      center: Obx(
+        () => ShuttleIOSDateField(
+          date: viewModel.selectedDate.value,
+          onChanged: viewModel.selectDate,
+          weekdayInset: 4,
+          weekdayStyle: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
+            color: Theme.of(context).hintColor,
+          ),
+        ),
+      ),
     );
   }
 
@@ -1367,7 +1330,7 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
       context,
       center: Obx(() {
         final hasSelectedDate = viewModel.selectedDate.value.isNotEmpty;
-        final selectedDate = _getSelectedDateOrToday();
+        final selectedDate = parseShuttleDateOrToday(viewModel.selectedDate.value);
         return Semantics(
           button: true,
           label: '탑승일 ${_getSelectedDateLabel()}, 날짜 선택',
@@ -1385,7 +1348,7 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
                           ),
                           children: [
                             TextSpan(
-                              text: '(${_getDayOfWeekString(selectedDate)})',
+                              text: '(${shuttleWeekday(selectedDate)})',
                               style: TextStyle(
                                 fontWeight: FontWeight.w500,
                                 color: Theme.of(context).hintColor,
@@ -1431,14 +1394,14 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
             borderRadius: BorderRadius.circular(16),
           ),
           child: Obx(() {
-            final selectedDate = _getSelectedDateOrToday();
+            final selectedDate = parseShuttleDateOrToday(viewModel.selectedDate.value);
             return Row(
               children: [
                 _buildDateArrowButton(
                   context: context,
                   icon: Icons.chevron_left_rounded,
                   label: '이전 날짜',
-                  enabled: selectedDate.isAfter(_getMinimumSelectableDate()),
+                  enabled: selectedDate.isAfter(minimumShuttleDate),
                   onTap: () => _moveSelectedDateBy(-1),
                 ),
                 Expanded(child: center),
@@ -1446,7 +1409,7 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
                   context: context,
                   icon: Icons.chevron_right_rounded,
                   label: '다음 날짜',
-                  enabled: selectedDate.isBefore(_getMaximumSelectableDate()),
+                  enabled: selectedDate.isBefore(maximumShuttleDate),
                   onTap: () => _moveSelectedDateBy(1),
                 ),
               ],
@@ -1535,124 +1498,21 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
   }
 
   String _getSelectedDateLabel() {
-    if (viewModel.selectedDate.value.isEmpty) {
-      return '운행 날짜를 선택하세요';
-    }
-
-    final dateStr = viewModel.selectedDate.value;
-    try {
-      final date = DateFormat('yyyy-MM-dd').parse(dateStr);
-      return '${DateFormat('yyyy년 MM월 dd일').format(date)} (${_getDayOfWeekString(date)})';
-    } catch (e) {
-      return dateStr;
-    }
-  }
-
-  DateTime _getSelectedDateOrToday() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    if (viewModel.selectedDate.value.isEmpty) {
-      return today;
-    }
-
-    try {
-      final selectedDate = DateFormat(
-        'yyyy-MM-dd',
-      ).parse(viewModel.selectedDate.value);
-      return DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
-    } catch (e) {
-      return today;
-    }
-  }
-
-  DateTime _getMinimumSelectableDate() {
-    final minimumDate = DateTime.now().subtract(Duration(days: 365));
-    return DateTime(minimumDate.year, minimumDate.month, minimumDate.day);
-  }
-
-  DateTime _getMaximumSelectableDate() {
-    final maximumDate = DateTime.now().add(Duration(days: 365));
-    return DateTime(maximumDate.year, maximumDate.month, maximumDate.day);
-  }
-
-  DateTime _clampDateToSelectableRange(DateTime date) {
-    final minimumDate = _getMinimumSelectableDate();
-    final maximumDate = _getMaximumSelectableDate();
-
-    if (date.isBefore(minimumDate)) {
-      return minimumDate;
-    }
-    if (date.isAfter(maximumDate)) {
-      return maximumDate;
-    }
-    return date;
+    final date = viewModel.selectedDate.value;
+    return date.isEmpty ? '운행 날짜를 선택하세요' : formatShuttleDateLabel(date);
   }
 
   void _moveSelectedDateBy(int dayOffset) {
-    final currentDate = _getSelectedDateOrToday();
-    final nextDate = currentDate.add(Duration(days: dayOffset));
-    final minimumDate = _getMinimumSelectableDate();
-    final maximumDate = _getMaximumSelectableDate();
-
-    if (nextDate.isBefore(minimumDate) || nextDate.isAfter(maximumDate)) {
-      return;
-    }
-
-    viewModel.selectDate(DateFormat('yyyy-MM-dd').format(nextDate));
+    final next = shiftShuttleDate(viewModel.selectedDate.value, dayOffset);
+    if (next != null) viewModel.selectDate(next);
   }
 
   Future<void> _showAndroidDatePicker(BuildContext context) async {
-    DateTime selectedDate = _clampDateToSelectableRange(
-      _getSelectedDateOrToday(),
+    final picked = await showShuttleDatePicker(
+      context,
+      viewModel.selectedDate.value,
     );
-    final firstDate = _getMinimumSelectableDate();
-    final lastDate = _getMaximumSelectableDate();
-
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: selectedDate,
-      firstDate: firstDate,
-      lastDate: lastDate,
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: shuttleColor, // 셔틀버스 테마 색상
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null) {
-      final formattedDate = DateFormat('yyyy-MM-dd').format(picked);
-      viewModel.selectDate(formattedDate);
-    }
-  }
-
-  // 요일 이름 가져오기
-  String _getDayOfWeekString(DateTime date) {
-    final dayOfWeek = date.weekday;
-    switch (dayOfWeek) {
-      case 1:
-        return '월';
-      case 2:
-        return '화';
-      case 3:
-        return '수';
-      case 4:
-        return '목';
-      case 5:
-        return '금';
-      case 6:
-        return '토';
-      case 7:
-        return '일';
-      default:
-        return '';
-    }
+    if (picked != null) viewModel.selectDate(formatShuttleDate(picked));
   }
 
   // 404 에러 - 해당 날짜에 운행하는 셔틀 노선이 없음을 알리는 팝업
@@ -1660,7 +1520,7 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
     try {
       final date = DateFormat('yyyy-MM-dd').parse(viewModel.selectedDate.value);
       final formattedDate =
-          '${DateFormat('yyyy년 MM월 dd일').format(date)} (${_getDayOfWeekString(date)})';
+          '${DateFormat('yyyy년 MM월 dd일').format(date)} (${shuttleWeekday(date)})';
       final routeName = _getSelectedRouteName();
 
       final message = '$formattedDate에\n$routeName 노선의 운행 정보가 없습니다.';
