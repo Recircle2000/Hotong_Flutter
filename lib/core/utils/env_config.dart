@@ -7,6 +7,16 @@ class EnvConfig {
 
   static String get baseUrl =>
       dotenv.env['BASE_URL'] ?? 'https://hotong.click';
+
+  /// 서버의 실시간 연결 주소. `https`면 `wss`, 로컬 서버(`http`)면 `ws`를 쓴다.
+  static Uri webSocketUri(String path) {
+    final base = Uri.parse(baseUrl);
+    return base.replace(
+      scheme: base.scheme == 'https' ? 'wss' : 'ws',
+      path: path,
+    );
+  }
+
   static String get naverMapClientId => dotenv.env['NAVER_MAP_CLIENT_ID'] ?? '';
   static String get supabaseProjectUrl =>
       dotenv.env['SUPABASE_PROJECT_URL']?.trim() ?? '';

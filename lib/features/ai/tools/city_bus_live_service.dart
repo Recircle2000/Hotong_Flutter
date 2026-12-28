@@ -287,12 +287,7 @@ Future<Map<String, List<Bus>>> defaultCityBusLiveFetcher({
 
   WebSocketChannel? channel;
   try {
-    final base = EnvConfig.baseUrl
-        .replaceFirst(RegExp(r'^https://'), 'wss://')
-        .replaceFirst(RegExp(r'^http://'), 'ws://')
-        .replaceFirst(RegExp(r'/$'), '');
-    final wsUrl = '$base/ws/bus';
-    channel = WebSocketChannel.connect(Uri.parse(wsUrl));
+    channel = WebSocketChannel.connect(EnvConfig.webSocketUri('/ws/bus'));
     final event = await channel.stream.first.timeout(timeout);
     if (event is! String) return const {};
     final decoded = jsonDecode(event);

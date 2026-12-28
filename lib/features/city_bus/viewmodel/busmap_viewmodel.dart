@@ -212,7 +212,7 @@ class BusMapViewModel extends GetxController with WidgetsBindingObserver {
   void _connectWebSocket() {
     _disconnectWebSocket(); // 기존 연결 초기화
     try {
-      channel = WebSocketChannel.connect(Uri.parse(_getWebSocketUrl()));
+      channel = WebSocketChannel.connect(EnvConfig.webSocketUri('/ws/bus'));
 
       // 연결 즉시 데이터 요청 (선택적)
       Future.delayed(const Duration(milliseconds: 500), () {
@@ -706,9 +706,4 @@ class BusMapViewModel extends GetxController with WidgetsBindingObserver {
 
     return null;
   }
-}
-
-String _getWebSocketUrl() {
-  return "wss://${EnvConfig.baseUrl.replaceAll('https://', '')}/ws/bus";
-  //return "ws://10.0.2.2:8000/ws/bus";
 }
