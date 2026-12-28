@@ -504,6 +504,20 @@ Map<String, int> countCompletedAiCardSlots(String text) {
   return counts;
 }
 
+/// 스트리밍 중 본문에 마커가 완성된 만큼만 [cards]를 순서대로 고른다.
+List<AiInfoCard> pickAiCardsWithMarker(String text, List<AiInfoCard> cards) {
+  final remaining = countCompletedAiCardSlots(text);
+  final picked = <AiInfoCard>[];
+  for (final card in cards) {
+    final slot = aiCardSlotName(card);
+    final left = remaining[slot] ?? 0;
+    if (left == 0) continue;
+    remaining[slot] = left - 1;
+    picked.add(card);
+  }
+  return picked;
+}
+
 /// 히스토리 동기화용으로 `[[card:...]]` 마커를 제거한 순수 텍스트를 반환한다.
 String stripAiCardMarkers(String text) {
   return text
