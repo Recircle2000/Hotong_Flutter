@@ -1303,6 +1303,8 @@ class AiChatViewModel extends GetxController {
               steps: steps,
             );
       final prefersStepInput = _client.isServerBacked && serverUsage != null;
+      final hasServerStepUsage =
+          _client.isServerBacked && steps.any((s) => s.tokenUsage != null);
       updatedSteps = _updateAnswerStep(
         steps,
         (step) => step.copyWith(
@@ -1312,7 +1314,9 @@ class AiChatViewModel extends GetxController {
           debugOutput: verification.corrected
               ? '[시각 검증 교정: ${verification.reason}]\n원본:\n$rawText\n\n교정:\n${verification.text}'
               : (step.debugOutput ?? rawText),
-          tokenUsage: serverUsage ?? measured?.usage,
+          tokenUsage: hasServerStepUsage
+              ? step.tokenUsage
+              : (serverUsage ?? measured?.usage),
         ),
       );
     }

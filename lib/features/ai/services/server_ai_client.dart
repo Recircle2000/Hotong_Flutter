@@ -789,6 +789,8 @@ class ServerHsroAiClient extends HsroAiClient {
       'failed' => AiThoughtStatus.failed,
       _ => AiThoughtStatus.done,
     };
+    final rawStepUsage = rawStep['usage'];
+    final stepUsage = rawStepUsage is Map ? _parseUsage(rawStepUsage) : null;
     _onStep?.call(
       AiThoughtStep(
         id: id,
@@ -799,7 +801,7 @@ class ServerHsroAiClient extends HsroAiClient {
         isTool: rawStep['is_tool'] == true,
         debugInput: rawStep['debug_input']?.toString(),
         debugOutput: rawStep['debug_output']?.toString(),
-        tokenUsage: id == 'compose_answer' ? _lastTurnUsage : null,
+        tokenUsage: stepUsage ?? (id == 'compose_answer' ? _lastTurnUsage : null),
       ),
     );
   }
