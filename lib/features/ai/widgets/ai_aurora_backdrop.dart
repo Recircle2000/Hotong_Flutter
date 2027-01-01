@@ -619,9 +619,16 @@ class _AiAuroraPainter extends CustomPainter {
 class AiAuroraAfterglow extends ChangeNotifier {
   AiAuroraSimulation? _simulation;
   bool _isFading = false;
+  bool _disposed = false;
 
   AiAuroraSimulation? get simulation => _simulation;
   bool get isFading => _isFading;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   /// 창이 열려 있는 동안 창과 같은 빛을 가리킨다. 옆으로 밀어 닫을 때 바로 비친다.
   void hold(AiAuroraSimulation live) {
@@ -651,7 +658,9 @@ class AiAuroraAfterglow extends ChangeNotifier {
     if (!identical(_simulation, live)) return;
     _simulation = null;
     _isFading = false;
-    WidgetsBinding.instance.addPostFrameCallback((_) => notifyListeners());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed) notifyListeners();
+    });
   }
 }
 

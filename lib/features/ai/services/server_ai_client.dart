@@ -347,6 +347,7 @@ class ServerHsroAiClient extends HsroAiClient {
     Future<String> Function()? installIdProvider,
     String Function()? campusProvider,
   }) : _httpClient = httpClient ?? http.Client(),
+       _ownsHttpClient = httpClient == null,
        _appConfig = appConfigRepository ?? AppConfigRepository.shared,
        _baseUrl = baseUrl,
        _appCheckTokenProvider = appCheckTokenProvider,
@@ -356,6 +357,7 @@ class ServerHsroAiClient extends HsroAiClient {
   static const _installIdPrefKey = 'hsro_ai_install_id';
 
   final http.Client _httpClient;
+  final bool _ownsHttpClient;
   final AppConfigRepository _appConfig;
   final String? _baseUrl;
   final Future<String?> Function()? _appCheckTokenProvider;
@@ -866,6 +868,9 @@ class ServerHsroAiClient extends HsroAiClient {
   @override
   Future<void> dispose() async {
     _cancelled = true;
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
   }
 }
 

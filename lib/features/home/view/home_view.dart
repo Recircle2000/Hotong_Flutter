@@ -137,6 +137,7 @@ class _HomeViewState extends State<HomeView>
   void dispose() {
     _departureWidgetSettingWorker.dispose();
     _homeScrollController.dispose();
+    _aiAfterglow.dispose();
     super.dispose();
   }
 

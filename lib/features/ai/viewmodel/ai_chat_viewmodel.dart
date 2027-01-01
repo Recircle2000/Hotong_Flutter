@@ -212,6 +212,7 @@ class AiChatViewModel extends GetxController {
       _activeCompleter!.complete();
     }
     unawaited(_client.dispose());
+    _errorReportService.dispose();
     super.onClose();
   }
 

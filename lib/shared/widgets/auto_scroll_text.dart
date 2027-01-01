@@ -27,6 +27,7 @@ class _AutoScrollTextState extends State<AutoScrollText> {
 
   late ScrollController _scrollController;
   final ValueNotifier<int> _metricsTick = ValueNotifier<int>(0);
+  late final Listenable _scrollListenable;
   double _lastMaxExtent = -1;
   double _lastViewportDimension = -1;
   Timer? _timer;
@@ -36,9 +37,27 @@ class _AutoScrollTextState extends State<AutoScrollText> {
   void initState() {
     super.initState();
     _scrollController = ScrollController();
+    _scrollListenable = Listenable.merge([_scrollController, _metricsTick]);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startScrolling();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant AutoScrollText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      _timer?.cancel();
+      _isScrolling = false;
+      _lastMaxExtent = -1;
+      _lastViewportDimension = -1;
+      if (_scrollController.hasClients) {
+        _scrollController.jumpTo(0);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _startScrolling();
+      });
+    }
   }
 
   @override
@@ -148,7 +167,7 @@ class _AutoScrollTextState extends State<AutoScrollText> {
           },
           // 글자가 잘려 나가는 쪽 가장자리를 거리에 비례해 부드럽게 흐리게 한다.
           child: AnimatedBuilder(
-            animation: Listenable.merge([_scrollController, _metricsTick]),
+            animation: _scrollListenable,
             builder: (context, child) {
               if (!_scrollController.hasClients ||
                   !_scrollController.position.hasContentDimensions) {

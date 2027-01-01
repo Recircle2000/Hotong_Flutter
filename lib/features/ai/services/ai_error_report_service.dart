@@ -38,12 +38,20 @@ class AiErrorReportException implements Exception {
 class AiErrorReportService {
   AiErrorReportService({http.Client? httpClient, String? baseUrl})
     : _httpClient = httpClient ?? http.Client(),
+      _ownsHttpClient = httpClient == null,
       _baseUrl = baseUrl;
 
   static const _installIdPrefKey = 'hsro_ai_install_id';
 
   final http.Client _httpClient;
+  final bool _ownsHttpClient;
   final String? _baseUrl;
+
+  void dispose() {
+    if (_ownsHttpClient) {
+      _httpClient.close();
+    }
+  }
 
   String get _resolvedBaseUrl {
     final raw = (_baseUrl ?? EnvConfig.baseUrl).trim();
@@ -178,11 +186,11 @@ class AiErrorReportService {
     final appVersion = await _readAppVersion();
 
     final safeUserMessage = _truncate(
-      userMessage.isEmpty ? '(질문 없음)' : userMessage,
+      userMessage.trim().isEmpty ? '(질문 없음)' : userMessage,
       500,
     );
     final safeAiAnswer = _truncate(
-      aiAnswer.isEmpty ? '(답변 없음)' : aiAnswer,
+      aiAnswer.trim().isEmpty ? '(답변 없음)' : aiAnswer,
       2000,
     );
     final trimmedComment = comment?.trim();

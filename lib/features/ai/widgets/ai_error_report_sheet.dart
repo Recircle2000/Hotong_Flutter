@@ -89,8 +89,10 @@ class _AiErrorReportSheetState extends State<_AiErrorReportSheet> {
     final hairline = UpcomingDepartureColors.hairline(context);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return Padding(
-      padding: EdgeInsets.only(bottom: bottomInset),
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottomInset),
       child: Container(
         decoration: BoxDecoration(
           color: sheetBg,
@@ -301,6 +303,7 @@ class _AiErrorReportSheetState extends State<_AiErrorReportSheet> {
           ),
         ),
       ),
+      ),
     );
   }
 }
@@ -324,28 +327,33 @@ class _ReasonChip extends StatelessWidget {
     final insetBg = AiChatSurface.inset(context);
     final hairline = UpcomingDepartureColors.hairline(context);
 
-    return Material(
-      color: selected ? titleColor : insetBg,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: onTap != null,
+      child: Material(
+        color: selected ? titleColor : insetBg,
         borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: selected ? titleColor : hairline,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: selected ? titleColor : hairline,
+              ),
             ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected
-                  ? (isDark ? const Color(0xFF16181D) : Colors.white)
-                  : secondaryColor,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected
+                    ? (isDark ? const Color(0xFF16181D) : Colors.white)
+                    : secondaryColor,
+              ),
             ),
           ),
         ),
