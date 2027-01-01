@@ -8,6 +8,7 @@ import 'package:hsro/features/taxi/services/taxi_realtime_service.dart';
 import 'package:hsro/features/taxi/view/tabs/taxi_profile_tab.dart';
 import 'package:hsro/features/taxi/view/taxi_home_view.dart';
 import 'package:hsro/features/taxi/view/taxi_party_detail_view.dart';
+import 'package:hsro/features/taxi/view/taxi_terms_view.dart';
 import 'package:hsro/features/taxi/viewmodel/taxi_home_viewmodel.dart';
 import 'package:hsro/features/taxi/widgets/taxi_tab_bar.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -25,6 +26,8 @@ void main() {
     VoidCallback? logout,
     TargetPlatform platform = TargetPlatform.android,
     TaxiHomeViewModel Function(AuthService auth)? viewModelBuilder,
+    String? partyId,
+    TaxiPartyDraft? draft,
   }) async {
     Get.testMode = true;
     final auth = AuthService.unavailable();
@@ -42,6 +45,8 @@ void main() {
                     onLogout: () async {
                       logout?.call();
                     },
+                    initialPartyId: partyId,
+                    initialDraft: draft,
                     viewModel:
                         suppliedViewModel ??
                         TaxiHomeViewModel(
@@ -69,6 +74,55 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('AI가 넘긴 조건으로 만들기 탭을 채워서 연다', (tester) async {
+    final api = TaxiTestApi();
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1, 18);
+    await launch(
+      tester,
+      api,
+      draft: TaxiPartyDraft(
+        departureLocationId: 1,
+        destinationLocationId: 2,
+        departureAt: tomorrow,
+      ),
+    );
+    expect(
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
+      0,
+    );
+    expect(find.text('아산캠퍼스'), findsWidgets);
+    expect(find.text('천안아산역'), findsWidgets);
+    // 채워 두기만 하고 만들지는 않는다.
+    expect(api.creates, 0);
+  });
+
+  testWidgets('AI가 넘긴 팟은 상세를 한 번만 열고 자동으로 참여하지 않는다', (tester) async {
+    final api = TaxiTestApi();
+    await launch(tester, api, partyId: 'search-party');
+    expect(find.byType(TaxiPartyDetailView), findsOneWidget);
+    expect(api.joins, 0);
+    Get.back<void>();
+    await tester.pumpAndSettle();
+    expect(find.byType(TaxiPartyDetailView), findsNothing);
+    expect(find.byType(TaxiHomeView), findsOneWidget);
+  });
+
+  testWidgets('약관 동의가 필요하면 동의한 뒤에 팟을 연다', (tester) async {
+    final api = TaxiTestApi()..termsRequired = true;
+    await launch(tester, api, partyId: 'search-party');
+    expect(find.byType(TaxiPartyDetailView), findsNothing);
+    expect(find.byType(TaxiTermsView), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('taxi-terms-check')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('taxi-terms-agree')));
+    await tester.pumpAndSettle();
+    expect(find.byType(TaxiTermsView), findsNothing);
+    expect(find.byType(TaxiPartyDetailView), findsOneWidget);
+    expect(api.joins, 0);
+  });
 
   testWidgets('검색 기본값, 빈 현재팟, 내정보와 로그아웃', (tester) async {
     var loggedOut = false;

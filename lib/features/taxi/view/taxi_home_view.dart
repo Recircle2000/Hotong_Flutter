@@ -33,6 +33,8 @@ class TaxiHomeView extends StatefulWidget {
     required this.onLogout,
     this.onDeleteAccount,
     this.viewModel,
+    this.initialPartyId,
+    this.initialDraft,
   });
 
   final Future<void> Function() onLogout;
@@ -40,6 +42,12 @@ class TaxiHomeView extends StatefulWidget {
   /// 회원 탈퇴. 서버가 거절하면 [AppAuthApiException]을 던진다.
   final Future<void> Function()? onDeleteAccount;
   final TaxiHomeViewModel? viewModel;
+
+  /// 들어가자마자 상세를 열 팟.
+  final String? initialPartyId;
+
+  /// 만들기 화면에 미리 채울 값. 있으면 만들기 탭으로 시작한다.
+  final TaxiPartyDraft? initialDraft;
 
   @override
   State<TaxiHomeView> createState() => _TaxiHomeViewState();
@@ -49,9 +57,11 @@ class _TaxiHomeViewState extends State<TaxiHomeView> {
   late final String _tag;
   late final AuthService authService;
   late final TaxiHomeViewModel controller;
-  int _index = 1;
+  late int _index = widget.initialDraft == null ? 1 : 0;
   int _currentSection = 0;
-  final _visited = <int>{1};
+  late final _visited = <int>{_index};
+  late String? _pendingPartyId = widget.initialPartyId;
+  late TaxiPartyDraft? _draft = widget.initialDraft;
   bool _busy = false;
   String? _selectedPartyId;
   GlobalKey<TaxiPartyCreateViewState> _createKey = GlobalKey();
@@ -162,7 +172,16 @@ class _TaxiHomeViewState extends State<TaxiHomeView> {
       await _requireTerms();
     } else {
       await _showNotice();
+      await _openInitialParty();
     }
+  }
+
+  /// 다른 화면에서 고른 팟을 연다. 약관 동의와 제재 안내를 마친 뒤 한 번만 연다.
+  Future<void> _openInitialParty() async {
+    final partyId = _pendingPartyId;
+    if (partyId == null || _showingNotice || _showingTerms || !mounted) return;
+    _pendingPartyId = null;
+    await _openPartyById(partyId);
   }
 
   /// 이용약관 동의를 받는다. 동의하지 않으면 택시 화면을 닫고 false를 돌려준다.
@@ -228,6 +247,7 @@ class _TaxiHomeViewState extends State<TaxiHomeView> {
     setState(() {
       _busy = false;
       _createKey = GlobalKey();
+      _draft = null;
       _selectedPartyId = party.id;
       _currentSection = 0;
     });
@@ -279,10 +299,12 @@ class _TaxiHomeViewState extends State<TaxiHomeView> {
     await _openChat(partyId);
   }
 
-  Future<void> _openParty(TaxiPartySummary party) async {
+  Future<void> _openParty(TaxiPartySummary party) => _openPartyById(party.id);
+
+  Future<void> _openPartyById(String partyId) async {
     await Get.to(
       () => TaxiPartyDetailView(
-        partyId: party.id,
+        partyId: partyId,
         locations: controller.locations.toList(),
         repository: controller.repository,
         realtime: controller.realtime,
@@ -291,7 +313,7 @@ class _TaxiHomeViewState extends State<TaxiHomeView> {
         joinBlockedLabel: () =>
             controller.suspension == null ? null : '이용 제한 중이라 참여할 수 없어요',
         onMembershipChanged: controller.refreshAll,
-        onChatRead: () => controller.markPartyRead(party.id),
+        onChatRead: () => controller.markPartyRead(partyId),
         onShowCurrent: () {
           Get.back();
           _showCurrentParty();
@@ -466,6 +488,7 @@ class _TaxiHomeViewState extends State<TaxiHomeView> {
                           },
                           onShowCurrent: _showCurrentParty,
                           onAppeal: openTaxiAppeal,
+                          initialDraft: _draft,
                         ),
                         1 => TaxiFindPartiesTab(
                           controller: controller,

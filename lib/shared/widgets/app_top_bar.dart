@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hsro/core/utils/status_bar_space.dart';
 
 /// 앱바가 상태바와 같은 줄을 쓸 수 있는지 앱 전체에 알려준다.
@@ -78,6 +79,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.surfaceTintColor,
     this.elevation,
     this.scrolledUnderElevation,
+    this.systemOverlayStyle,
     this.toolbarHeight = kToolbarHeight,
   });
 
@@ -91,6 +93,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
   final Color? surfaceTintColor;
   final double? elevation;
   final double? scrolledUnderElevation;
+  final SystemUiOverlayStyle? systemOverlayStyle;
   final double toolbarHeight;
 
   @override
@@ -112,6 +115,7 @@ class AppTopBar extends StatelessWidget implements PreferredSizeWidget {
       surfaceTintColor: surfaceTintColor,
       elevation: elevation,
       scrolledUnderElevation: scrolledUnderElevation,
+      systemOverlayStyle: systemOverlayStyle,
       toolbarHeight: toolbarHeight,
     );
     if (rowWidth == null) return appBar;

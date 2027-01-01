@@ -794,7 +794,9 @@ class UpcomingDepartureViewModel extends GetxController
     if (_ceanChannel != null || _ceanReconnectTimer != null) {
       return;
     }
-    final channel = WebSocketChannel.connect(_buildCeanWebSocketUri());
+    final channel = WebSocketChannel.connect(
+      EnvConfig.webSocketUri(_ceanBusWebSocketPath),
+    );
     // 연결 실패는 아래 stream의 onError에서 처리한다. ready를 그냥 두면 처리 안 된 예외로 남는다.
     channel.ready.ignore();
     _ceanChannel = channel;
@@ -863,17 +865,6 @@ class UpcomingDepartureViewModel extends GetxController
     }
     ceRealtimeBuses.assignAll(
       buildCeanRealtimeBuses(payload, _ce24DownStops, _ce81DownStops),
-    );
-  }
-
-  Uri _buildCeanWebSocketUri() {
-    final Uri baseUri = Uri.parse(EnvConfig.baseUrl);
-    final String scheme = baseUri.scheme == 'https' ? 'wss' : 'ws';
-    return baseUri.replace(
-      scheme: scheme,
-      path: _ceanBusWebSocketPath,
-      queryParameters: null,
-      fragment: null,
     );
   }
 }

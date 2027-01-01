@@ -33,13 +33,14 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('모델', () {
-    test('강수 예보가 있으면 아이콘을 강수로 맞춘다', () {
+    test('강수 예보가 있어도 아이콘은 현재 날씨 상태를 유지한다', () {
       final weather = CurrentWeather.fromJson({
         ..._current(6),
         'precipitation': {'is_now': false, 'type': 'rain'},
         'message': '15시부터 비 · 우산을 챙기세요',
       });
-      expect(weather.displayCondition, WeatherCondition.rain);
+      expect(weather.precipitation, WeatherCondition.rain);
+      expect(weather.displayCondition, WeatherCondition.cloudy);
       expect(weather.displayMessage, '15시부터 비 · 우산을 챙기세요');
     });
 

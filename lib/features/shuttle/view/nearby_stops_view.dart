@@ -14,7 +14,7 @@ import 'package:tutorial_coach_mark/tutorial_coach_mark.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
 import 'package:hsro/features/shuttle/view/shuttle_route_detail_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/nearby_stops_viewmodel.dart';
-import 'package:hsro/shared/widgets/ios_platform_fields.dart';
+import 'package:hsro/features/shuttle/widgets/shuttle_date_picker.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';
 
 class NearbyStopsView extends StatefulWidget {
@@ -526,10 +526,9 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
         ),
         SizedBox(height: 8),
         Obx(() {
-          final selectedDate = _getSelectedDateOrToday();
-          final minimumDate = _getMinimumSelectableDate();
-          final maximumDate = _getMaximumSelectableDate();
-          final weekdayLabel = '(${_getDayOfWeekString(selectedDate)})';
+          final selectedDate = parseShuttleDateOrToday(viewModel.selectedDate.value);
+          final minimumDate = minimumShuttleDate;
+          final maximumDate = maximumShuttleDate;
 
           return Row(
             children: [
@@ -548,56 +547,16 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
                     borderRadius: BorderRadius.circular(25),
                   ),
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final availablePickerWidth = constraints.maxWidth - 44;
-                      final pickerWidth = availablePickerWidth <= 0
-                          ? constraints.maxWidth
-                          : (availablePickerWidth < 210
-                              ? availablePickerWidth
-                              : 210.0);
-
-                      return Stack(
-                        children: [
-                          Center(
-                            child: SizedBox(
-                              width: pickerWidth,
-                              child: IOSCompactDatePickerField(
-                                key: ValueKey(viewModel.selectedDate.value),
-                                initialDate: selectedDate,
-                                minimumDate: minimumDate,
-                                maximumDate: maximumDate,
-                                onDateChanged: (date) {
-                                  viewModel.selectDate(
-                                    DateFormat('yyyy-MM-dd').format(date),
-                                  );
-                                },
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            right: 0,
-                            top: 0,
-                            bottom: 0,
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: Text(
-                                weekdayLabel,
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Theme.of(context).brightness ==
-                                          Brightness.dark
-                                      ? Colors.redAccent
-                                      : shuttleColor,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
+                  child: ShuttleIOSDateField(
+                    date: viewModel.selectedDate.value,
+                    onChanged: viewModel.selectDate,
+                    weekdayStyle: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Colors.redAccent
+                          : shuttleColor,
+                    ),
                   ),
                 ),
               ),
@@ -641,9 +600,9 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
     required VoidCallback onTapDatePicker,
   }) {
     return Obx(() {
-      final selectedDate = _getSelectedDateOrToday();
-      final minimumDate = _getMinimumSelectableDate();
-      final maximumDate = _getMaximumSelectableDate();
+      final selectedDate = parseShuttleDateOrToday(viewModel.selectedDate.value);
+      final minimumDate = minimumShuttleDate;
+      final maximumDate = maximumShuttleDate;
       final canMovePrevious = selectedDate.isAfter(minimumDate);
       final canMoveNext = selectedDate.isBefore(maximumDate);
       final hasSelectedDate = viewModel.selectedDate.value.isNotEmpty;
@@ -736,111 +695,20 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
     if (viewModel.selectedDate.value.isEmpty) {
       return '운행 날짜를 선택하세요';
     }
-    return _formatDate(viewModel.selectedDate.value);
-  }
-
-  DateTime _getSelectedDateOrToday() {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    if (viewModel.selectedDate.value.isEmpty) {
-      return today;
-    }
-
-    try {
-      final selectedDate =
-          DateFormat('yyyy-MM-dd').parse(viewModel.selectedDate.value);
-      return DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
-    } catch (e) {
-      return today;
-    }
-  }
-
-  DateTime _getMinimumSelectableDate() {
-    final minimumDate = DateTime.now().subtract(Duration(days: 365));
-    return DateTime(minimumDate.year, minimumDate.month, minimumDate.day);
-  }
-
-  DateTime _getMaximumSelectableDate() {
-    final maximumDate = DateTime.now().add(Duration(days: 365));
-    return DateTime(maximumDate.year, maximumDate.month, maximumDate.day);
-  }
-
-  DateTime _clampDateToSelectableRange(DateTime date) {
-    final minimumDate = _getMinimumSelectableDate();
-    final maximumDate = _getMaximumSelectableDate();
-
-    if (date.isBefore(minimumDate)) {
-      return minimumDate;
-    }
-    if (date.isAfter(maximumDate)) {
-      return maximumDate;
-    }
-    return date;
+    return formatShuttleDateLabel(viewModel.selectedDate.value);
   }
 
   void _moveSelectedDateBy(int dayOffset) {
-    final currentDate = _getSelectedDateOrToday();
-    final nextDate = currentDate.add(Duration(days: dayOffset));
-    final minimumDate = _getMinimumSelectableDate();
-    final maximumDate = _getMaximumSelectableDate();
-
-    if (nextDate.isBefore(minimumDate) || nextDate.isAfter(maximumDate)) {
-      return;
-    }
-
-    viewModel.selectDate(DateFormat('yyyy-MM-dd').format(nextDate));
+    final next = shiftShuttleDate(viewModel.selectedDate.value, dayOffset);
+    if (next != null) viewModel.selectDate(next);
   }
 
   Future<void> _showAndroidDatePicker(BuildContext context) async {
-    DateTime selectedDate =
-        _clampDateToSelectableRange(_getSelectedDateOrToday());
-    final firstDate = _getMinimumSelectableDate();
-    final lastDate = _getMaximumSelectableDate();
-
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: selectedDate,
-      firstDate: firstDate,
-      lastDate: lastDate,
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: shuttleColor, // 셔틀버스 테마 색상
-            ),
-          ),
-          child: child!,
-        );
-      },
+    final picked = await showShuttleDatePicker(
+      context,
+      viewModel.selectedDate.value,
     );
-
-    if (picked != null) {
-      final formattedDate = DateFormat('yyyy-MM-dd').format(picked);
-      viewModel.selectDate(formattedDate);
-    }
-  }
-
-  String _getDayOfWeekString(DateTime date) {
-    final dayOfWeek = date.weekday;
-    switch (dayOfWeek) {
-      case 1:
-        return '월';
-      case 2:
-        return '화';
-      case 3:
-        return '수';
-      case 4:
-        return '목';
-      case 5:
-        return '금';
-      case 6:
-        return '토';
-      case 7:
-        return '일';
-      default:
-        return '';
-    }
+    if (picked != null) viewModel.selectDate(formatShuttleDate(picked));
   }
 
   Widget _buildScheduleHeader(BuildContext context) {
@@ -942,7 +810,7 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
                 Padding(
                   padding: const EdgeInsets.only(top: 8.0),
                   child: Text(
-                    '날짜: ${_formatDate(viewModel.selectedDate.value)}',
+                    '날짜: ${formatShuttleDateLabel(viewModel.selectedDate.value)}',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.grey.shade600,
@@ -1265,12 +1133,4 @@ class _NearbyStopsViewState extends State<NearbyStopsView> {
   }
 
   // 날짜 형식 변환 (YYYY-MM-DD -> YYYY년 MM월 DD일)
-  String _formatDate(String dateStr) {
-    try {
-      final date = DateFormat('yyyy-MM-dd').parse(dateStr);
-      return '${DateFormat('yyyy년 MM월 dd일').format(date)} (${_getDayOfWeekString(date)})';
-    } catch (e) {
-      return dateStr;
-    }
-  }
 }

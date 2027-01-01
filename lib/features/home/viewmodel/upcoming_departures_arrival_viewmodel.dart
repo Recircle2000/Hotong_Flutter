@@ -977,7 +977,7 @@ class UpcomingDeparturesArrivalViewModel extends GetxController
 
     _disconnectBusWebSocket();
 
-    final Uri uri = _buildBusWebSocketUri(path);
+    final Uri uri = EnvConfig.webSocketUri(path);
     _connectedBusWebSocketPath = path;
     _webSocketChannel = WebSocketChannel.connect(uri);
     _webSocketSubscription = _webSocketChannel!.stream.listen(
@@ -1206,17 +1206,6 @@ class UpcomingDeparturesArrivalViewModel extends GetxController
     }
 
     return candidateStopDistance < currentBestStopDistance;
-  }
-
-  Uri _buildBusWebSocketUri(String path) {
-    final Uri baseUri = Uri.parse(EnvConfig.baseUrl);
-    final String scheme = baseUri.scheme == 'https' ? 'wss' : 'ws';
-    return baseUri.replace(
-      scheme: scheme,
-      path: path,
-      queryParameters: null,
-      fragment: null,
-    );
   }
 
   void _updateLocationStatusMessage() {

@@ -54,16 +54,10 @@ class SubwayViewModel extends GetxController with WidgetsBindingObserver {
     if (isConnected.value) return;
 
     try {
-      final baseUrl = EnvConfig.baseUrl;
-      // HTTP 기반 baseUrl을 웹소켓 주소로 변환
-      String wsUrl = baseUrl.replaceFirst(RegExp(r'^http'), 'ws');
-      if (!wsUrl.endsWith('/')) {
-        wsUrl += '/';
-      }
-      wsUrl += 'subway/ws';
+      final wsUrl = EnvConfig.webSocketUri('/subway/ws');
       print('Connecting to Subway WebSocket: $wsUrl');
 
-      _channel = WebSocketChannel.connect(Uri.parse(wsUrl));
+      _channel = WebSocketChannel.connect(wsUrl);
       isConnected.value = true;
 
       _channel!.stream.listen(

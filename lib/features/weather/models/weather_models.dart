@@ -71,8 +71,8 @@ class CurrentWeather {
   /// 서버가 실황을 버리는 기준과 같다.
   static const maxAge = Duration(hours: 3);
 
-  /// 문구가 강수를 알리면 아이콘도 강수로 맞춘다.
-  WeatherCondition get displayCondition => precipitation ?? condition;
+  /// 현재 관측된 날씨 상태를 그대로 아이콘과 표시에 쓴다.
+  WeatherCondition get displayCondition => condition;
 
   String get displayMessage => message ?? condition.label;
 

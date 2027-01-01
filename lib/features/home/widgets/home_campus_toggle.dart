@@ -103,7 +103,7 @@ class _CampusToggleButton extends StatelessWidget {
           color: isSelected
               ? selectedColor
               : selectedColor.withValues(alpha: 0),
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(18),
         ),
         child: Text(
           text,

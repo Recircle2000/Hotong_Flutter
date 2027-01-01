@@ -5,12 +5,19 @@ import 'package:hsro/core/services/auth_service.dart';
 import 'package:hsro/features/auth/repository/auth_repository.dart';
 import 'package:hsro/features/auth/view/school_email_auth_view.dart';
 import 'package:hsro/features/auth/viewmodel/auth_viewmodel.dart';
+import 'package:hsro/features/taxi/models/taxi_models.dart';
 import 'package:hsro/features/taxi/view/taxi_home_view.dart';
 import 'package:hsro/features/taxi/widgets/taxi_app_bar_leading.dart';
 import 'package:hsro/shared/widgets/app_top_bar.dart';
 
 class TaxiAuthGateView extends StatefulWidget {
-  const TaxiAuthGateView({super.key});
+  const TaxiAuthGateView({super.key, this.partyId, this.draft});
+
+  /// 들어가자마자 열 팟.
+  final String? partyId;
+
+  /// 만들기 화면에 미리 채울 값. 있으면 만들기 탭으로 들어간다.
+  final TaxiPartyDraft? draft;
 
   @override
   State<TaxiAuthGateView> createState() => _TaxiAuthGateViewState();
@@ -51,6 +58,8 @@ class _TaxiAuthGateViewState extends State<TaxiAuthGateView> {
     return Obx(() {
       if (_controller.step.value == TaxiAuthStep.verified) {
         return TaxiHomeView(
+          initialPartyId: widget.partyId,
+          initialDraft: widget.draft,
           onLogout: _controller.logout,
           onDeleteAccount: _controller.deleteAccount,
         );

@@ -21,6 +21,7 @@ class TaxiCreateTab extends StatelessWidget {
     required this.onStepChanged,
     required this.onShowCurrent,
     required this.onAppeal,
+    this.initialDraft,
   });
 
   final TaxiHomeViewModel controller;
@@ -32,6 +33,7 @@ class TaxiCreateTab extends StatelessWidget {
   final VoidCallback onStepChanged;
   final VoidCallback onShowCurrent;
   final VoidCallback onAppeal;
+  final TaxiPartyDraft? initialDraft;
 
   @override
   Widget build(BuildContext context) => Obx(() {
@@ -62,6 +64,7 @@ class TaxiCreateTab extends StatelessWidget {
           TaxiPartyCreateView(
             key: createKey,
             embedded: true,
+            initialDraft: initialDraft,
             locations: controller.locations.toList(),
             repository: controller.repository,
             onCreated: onCreated,

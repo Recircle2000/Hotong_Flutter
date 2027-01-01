@@ -55,14 +55,8 @@ class TaxiRealtimeService {
         _scheduleReconnect();
         return;
       }
-      final base = Uri.parse(EnvConfig.baseUrl);
-      final uri = base.replace(
-        scheme: base.scheme == 'https' ? 'wss' : 'ws',
-        path: '/ws/taxi',
-        query: null,
-      );
       final channel = IOWebSocketChannel.connect(
-        uri,
+        EnvConfig.webSocketUri('/ws/taxi'),
         headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
         pingInterval: const Duration(seconds: 25),
         connectTimeout: const Duration(seconds: 5),

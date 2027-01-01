@@ -24,6 +24,7 @@ class TaxiPartyCreateView extends StatefulWidget {
     this.onStepChanged,
     this.canSubmit,
     this.onConflict,
+    this.initialDraft,
   });
 
   final List<TaxiLocation> locations;
@@ -34,6 +35,9 @@ class TaxiPartyCreateView extends StatefulWidget {
   final VoidCallback? onStepChanged;
   final Future<bool> Function()? canSubmit;
   final Future<void> Function()? onConflict;
+
+  /// 처음 열 때 채워 둘 값. 사용자는 모두 바꿀 수 있다.
+  final TaxiPartyDraft? initialDraft;
 
   @override
   State<TaxiPartyCreateView> createState() => TaxiPartyCreateViewState();
@@ -76,8 +80,11 @@ class TaxiPartyCreateViewState extends State<TaxiPartyCreateView> {
   @override
   void initState() {
     super.initState();
+    final draft = widget.initialDraft;
+    _departureId = _locationForId(draft?.departureLocationId)?.id;
+    _destinationId = _locationForId(draft?.destinationLocationId)?.id;
     _departureAt = normalizeTaxiDepartureInitial(
-      DateTime.now().add(const Duration(minutes: 20)),
+      draft?.departureAt ?? DateTime.now().add(const Duration(minutes: 20)),
     );
     _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) setState(() {});

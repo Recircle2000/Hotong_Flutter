@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/weather/models/weather_models.dart';
 import 'package:hsro/features/weather/view/weather_view.dart';
 import 'package:hsro/features/weather/viewmodel/weather_viewmodel.dart';

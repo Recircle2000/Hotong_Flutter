@@ -98,7 +98,7 @@ void main() {
 
   testWidgets('현재·시간별·요일별 예보와 출처를 보여준다', (tester) async {
     await pump(tester, _FakeRepository((_) async => forecast));
-    expect(find.text('최저 -5° · 최고 -'), findsOneWidget);
+    expect(find.text('최저 −5° · 최고 -'), findsOneWidget);
     expect(find.text('습도 80% · 바람 2.0m/s'), findsOneWidget);
     expect(find.text('내일'), findsOneWidget);
     // 자정 칸은 '0시' 대신 날짜를 적고, 고정된 날짜와 같은 줄에 놓인다.
@@ -128,7 +128,18 @@ void main() {
     expect(tester.getTopLeft(find.text('1시')).dx, lessThan(hourX));
     expect(find.text('일'), findsOneWidget);
     expect(find.text('업데이트가 늦어지고 있어요'), findsOneWidget);
-    expect(find.text('기상청 · 22:00 관측 · 20:00 예보 발표'), findsOneWidget);
+    expect(find.text('기상청 · 22:00 업데이트'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('기상청 · 22:00 업데이트')).dy,
+      lessThan(tester.getTopLeft(find.text('요일별 예보')).dy),
+    );
+    await tester.tap(find.text('기상청 · 22:00 업데이트'));
+    await tester.pumpAndSettle();
+    expect(find.text('날씨 정보 안내'), findsOneWidget);
+    expect(find.text('22:00 관측'), findsOneWidget);
+    expect(find.text('20:00 발표'), findsOneWidget);
+    await tester.tap(find.text('확인'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
