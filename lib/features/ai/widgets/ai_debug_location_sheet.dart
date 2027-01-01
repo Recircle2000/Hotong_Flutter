@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/tools/ai_tools.dart';
 import 'package:hsro/features/ai/viewmodel/ai_chat_viewmodel.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 /// 디버그 빌드(`kDebugMode`) 전용 위치 커스텀 시트.

@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/widgets/cards/ai_card_parts.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/features/notice/view/emergency_notice_detail_view.dart';
 import 'package:hsro/features/notice/view/notice_detail_view.dart';
 import 'package:hsro/features/notice/view/notice_list_view.dart';

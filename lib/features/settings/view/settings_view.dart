@@ -427,7 +427,7 @@ class SettingsView extends StatelessWidget {
             () async {
               // 개인정보처리방침 문서 열기
               final Uri url = Uri.parse(
-                  'https://www.notion.so/1eda668f263380ff92aae3ac8b74b157?pvs=4');
+                  'https://hotong.vercel.app/privacy');
               if (await canLaunchUrl(url)) {
                 await launchUrl(url, mode: LaunchMode.externalApplication);
               }

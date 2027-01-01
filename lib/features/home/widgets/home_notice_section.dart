@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/notice/view/notice_detail_view.dart';
 import 'package:hsro/features/notice/view/notice_list_view.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/features/notice/viewmodel/notice_viewmodel.dart';
 import 'package:hsro/shared/widgets/auto_scroll_text.dart';
 import 'package:hsro/shared/widgets/scale_button.dart';

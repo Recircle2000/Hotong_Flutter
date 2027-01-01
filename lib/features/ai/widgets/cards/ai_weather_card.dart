@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/widgets/ai_chat_surface.dart';
 import 'package:hsro/features/ai/widgets/cards/ai_card_parts.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/features/weather/view/weather_view.dart';
 import 'package:hsro/features/weather/widgets/animated_weather_icon.dart';
 import 'package:hsro/features/weather/widgets/weather_hourly_card.dart';

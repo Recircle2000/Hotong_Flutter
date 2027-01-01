@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/tools/shuttle_time_parser.dart';
 import 'package:hsro/features/ai/widgets/ai_chat_surface.dart';
 import 'package:hsro/features/ai/widgets/cards/ai_card_parts.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/features/shuttle/view/naver_map_station_detail_view.dart';
+import 'package:hsro/features/shuttle/view/shuttle_journey_result_view.dart';
 import 'package:hsro/features/shuttle/view/shuttle_route_selection_view.dart';
 import 'package:hsro/features/shuttle/view/shuttle_station_map_view.dart';
 import 'package:hsro/features/shuttle/viewmodel/shuttle_viewmodel.dart';
+import 'package:intl/intl.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 class AiShuttleJourneyCardWidget extends StatefulWidget {
@@ -29,6 +31,7 @@ class AiShuttleJourneyCardWidget extends StatefulWidget {
 
 class _ShuttleJourneyCardWidgetState extends State<AiShuttleJourneyCardWidget> {
   bool _isReversing = false;
+  bool _isOpening = false;
 
   Future<void> _handleReverse() async {
     if (_isReversing) return;
@@ -38,6 +41,60 @@ class _ShuttleJourneyCardWidgetState extends State<AiShuttleJourneyCardWidget> {
       await widget.onReverse();
     } finally {
       if (mounted) setState(() => _isReversing = false);
+    }
+  }
+
+  String _resolveIsoDate(String dateLabel) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (dateLabel.startsWith('오늘')) {
+      return DateFormat('yyyy-MM-dd').format(today);
+    }
+    if (dateLabel.startsWith('내일')) {
+      return DateFormat('yyyy-MM-dd').format(today.add(const Duration(days: 1)));
+    }
+    final match = RegExp(r'(\d{1,2})월\s*(\d{1,2})일').firstMatch(dateLabel);
+    if (match != null) {
+      final month = int.parse(match.group(1)!);
+      final day = int.parse(match.group(2)!);
+      var target = DateTime(today.year, month, day);
+      if (target.difference(today).inDays < -30) {
+        target = DateTime(today.year + 1, month, day);
+      }
+      return DateFormat('yyyy-MM-dd').format(target);
+    }
+    return DateFormat('yyyy-MM-dd').format(today);
+  }
+
+  Future<void> _handleOpenTimetable() async {
+    if (_isOpening) return;
+    HapticFeedback.selectionClick();
+    setState(() => _isOpening = true);
+    try {
+      final viewModel = Get.isRegistered<ShuttleViewModel>()
+          ? Get.find<ShuttleViewModel>()
+          : Get.put(ShuttleViewModel());
+      if (viewModel.stations.isEmpty) {
+        await viewModel.fetchStations();
+      }
+      final card = widget.card;
+      final originCandidates = viewModel.stationsForLogicalName(card.origin);
+      final destCandidates = viewModel.stationsForLogicalName(card.destination);
+      if (originCandidates.isNotEmpty && destCandidates.isNotEmpty) {
+        viewModel.selectDate(_resolveIsoDate(card.dateLabel));
+        await viewModel.selectOriginStation(originCandidates.first);
+        await viewModel.selectDestinationStation(destCandidates.first);
+        final result = await viewModel.searchJourneys();
+        if (!mounted) return;
+        if (result != null) {
+          Get.to(() => ShuttleJourneyResultView(initialResult: result));
+          return;
+        }
+      }
+      if (!mounted) return;
+      Get.to(() => const ShuttleRouteSelectionView());
+    } finally {
+      if (mounted) setState(() => _isOpening = false);
     }
   }
 
@@ -88,7 +145,7 @@ class _ShuttleJourneyCardWidgetState extends State<AiShuttleJourneyCardWidget> {
         : const Duration(milliseconds: 280);
 
     return AiCardShell(
-      onTap: () => Get.to(() => const ShuttleRouteSelectionView()),
+      onTap: _handleOpenTimetable,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -152,6 +209,18 @@ class _ShuttleJourneyCardWidgetState extends State<AiShuttleJourneyCardWidget> {
                   children: [
                     AiCardTitle('${card.origin} → ${card.destination}'),
                     const SizedBox(height: 12),
+                    if (card.previousJourney case final prev?) ...[
+                      AiTransitRow(
+                        lead: prev.departureTime,
+                        label: '${prev.arrivalTime} 도착',
+                        badge: const AiMiniBadge(label: '직전 셔틀'),
+                        trailing:
+                            aiMinutesLeftLabel(prev.minutesLeft) ??
+                            '약 ${prev.durationMinutes}분',
+                        isMuted: true,
+                      ),
+                      const SizedBox(height: 6),
+                    ],
                     if (journeys.isEmpty)
                       AiCardMessage(
                         card.lastDeparture == null
@@ -162,7 +231,7 @@ class _ShuttleJourneyCardWidgetState extends State<AiShuttleJourneyCardWidget> {
                       )
                     else
                       for (final (i, item) in journeys.indexed) ...[
-                        if (i > 0) const SizedBox(height: 10),
+                        if (i > 0) SizedBox(height: i == 1 ? 6 : 10),
                         AiTransitRow(
                           lead: item.departureTime,
                           label: '${item.arrivalTime} 도착',
@@ -173,6 +242,7 @@ class _ShuttleJourneyCardWidgetState extends State<AiShuttleJourneyCardWidget> {
                           trailingColor: i == 0 && item.minutesLeft != null
                               ? UpcomingDepartureColors.title(context)
                               : null,
+                          isHighlighted: i == 0,
                         ),
                       ],
                     if (footerParts.isNotEmpty)
@@ -221,6 +291,16 @@ class AiShuttleDeparturesCardWidget extends StatelessWidget {
             '${card.campus}캠퍼스 출발${hasAfterTime ? ' · ${card.afterTime} 이후' : ''}',
           ),
           const SizedBox(height: 12),
+          if (card.previousDeparture case final prev?) ...[
+            AiTransitRow(
+              lead: prev.departureTime,
+              label: prev.routeName,
+              badge: const AiMiniBadge(label: '직전 셔틀'),
+              trailing: aiMinutesLeftLabel(prev.minutesLeft),
+              isMuted: true,
+            ),
+            const SizedBox(height: 6),
+          ],
           if (card.departures.isEmpty)
             AiCardMessage(
               card.lastDeparture == null
@@ -229,7 +309,7 @@ class AiShuttleDeparturesCardWidget extends StatelessWidget {
             )
           else
             for (final (i, item) in card.departures.take(4).indexed) ...[
-              if (i > 0) const SizedBox(height: 10),
+              if (i > 0) SizedBox(height: i == 1 ? 6 : 10),
               AiTransitRow(
                 lead: item.departureTime,
                 label: item.routeName,
@@ -240,6 +320,7 @@ class AiShuttleDeparturesCardWidget extends StatelessWidget {
                 trailingColor: i == 0
                     ? UpcomingDepartureColors.title(context)
                     : null,
+                isHighlighted: i == 0,
               ),
             ],
           if (footerParts.isNotEmpty) AiCardFooter(footerParts.join(' · ')),

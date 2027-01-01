@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 /// AI 응답 상단에 표시되는 접이식 생각 과정 타임라인 및 디버그 프롬프트 뷰어.

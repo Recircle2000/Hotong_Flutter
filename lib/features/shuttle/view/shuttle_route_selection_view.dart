@@ -527,17 +527,28 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
                     ),
                     Container(
                       key: _destinationFieldKey,
-                      child: Obx(
-                        () => _buildStationField(
+                      child: Obx(() {
+                        final isUnavailable =
+                            viewModel.selectedOriginStation.value != null &&
+                            viewModel.journeyDestinationUnavailableDate.value !=
+                                null;
+                        return _buildStationField(
                           context: context,
                           label: '도착',
-                          value:
-                              viewModel.selectedDestinationStation.value?.name,
-                          onTap: () => _selectStation(isOrigin: false),
+                          value: isUnavailable
+                              ? '선택한 탑승일에 운행 없음'
+                              : viewModel
+                                    .selectedDestinationStation
+                                    .value
+                                    ?.name,
+                          onTap: isUnavailable
+                              ? null
+                              : () => _selectStation(isOrigin: false),
                           isLoading:
                               viewModel.isLoadingJourneyDestinations.value,
-                        ),
-                      ),
+                          isUnavailable: isUnavailable,
+                        );
+                      }),
                     ),
                   ],
                 ),
@@ -600,41 +611,9 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
                       if (currentChild != null) currentChild,
                     ],
                   ),
-                  child: unavailableDate != null
-                      ? Container(
-                          key: const ValueKey('journey_unavailable_notice'),
-                          width: double.infinity,
-                          margin: const EdgeInsets.only(top: 8),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          decoration: BoxDecoration(
-                            color: shuttleColor.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.info_outline_rounded,
-                                size: 18,
-                                color:
-                                    Theme.of(context).brightness ==
-                                        Brightness.dark
-                                    ? Colors.redAccent
-                                    : shuttleColor,
-                              ),
-                              const SizedBox(width: 8),
-                              const Expanded(
-                                child: Text(
-                                  '선택한 탑승일에 운행하는 셔틀버스가 없습니다',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : !viewModel.isCampusStationName(origin.name)
+                  child:
+                      unavailableDate == null &&
+                          !viewModel.isCampusStationName(origin.name)
                       ? Padding(
                           key: const ValueKey('journey_campus_only_notice'),
                           padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
@@ -714,57 +693,79 @@ class _ShuttleRouteSelectionViewState extends State<ShuttleRouteSelectionView> {
     required BuildContext context,
     required String label,
     required String? value,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
     bool isLoading = false,
+    bool isUnavailable = false,
   }) {
     final hintColor = Theme.of(context).hintColor;
-    return Semantics(
-      button: true,
-      label: '$label 정류장, ${value ?? '선택 안 됨'}, 변경',
-      excludeSemantics: true,
-      child: ScaleButton(
-        onTap: onTap,
-        child: Container(
-          // 정류장 이름과 화살표 사이 빈 곳을 눌러도 반응하도록 투명 바탕을 깐다.
-          color: Colors.transparent,
-          height: 56,
-          child: Padding(
-            padding: const EdgeInsets.only(left: 16, right: 8),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 28,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(fontSize: 13, color: hintColor),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    value ?? '정류장을 선택하세요',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: value == null ? 16 : 17,
-                      fontWeight: value == null
-                          ? FontWeight.normal
-                          : FontWeight.w600,
-                      color: value == null ? hintColor : null,
-                    ),
-                  ),
-                ),
-                if (isLoading)
-                  _buildPlatformLoadingIndicator(size: 16, strokeWidth: 2)
-                else
-                  Icon(Icons.chevron_right_rounded, size: 20, color: hintColor),
-              ],
+    final unavailableColor = Theme.of(context).brightness == Brightness.dark
+        ? Colors.redAccent
+        : shuttleColor;
+    final content = Container(
+      // 정류장 이름과 화살표 사이 빈 곳을 눌러도 반응하도록 투명 바탕을 깐다.
+      color: Colors.transparent,
+      height: 56,
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16, right: 8),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 28,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.clip,
+                style: TextStyle(fontSize: 13, color: hintColor),
+              ),
             ),
-          ),
+            const SizedBox(width: 12),
+            if (isUnavailable) ...[
+              Icon(
+                Icons.info_outline_rounded,
+                size: 16,
+                color: unavailableColor,
+              ),
+              const SizedBox(width: 6),
+            ],
+            Expanded(
+              child: Text(
+                value ?? '정류장을 선택하세요',
+                maxLines: isUnavailable ? 2 : 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: isUnavailable
+                      ? 14
+                      : value == null
+                      ? 16
+                      : 17,
+                  fontWeight: isUnavailable
+                      ? FontWeight.w500
+                      : value == null
+                      ? FontWeight.normal
+                      : FontWeight.w600,
+                  color: isUnavailable
+                      ? unavailableColor
+                      : value == null
+                      ? hintColor
+                      : null,
+                ),
+              ),
+            ),
+            if (isLoading)
+              _buildPlatformLoadingIndicator(size: 16, strokeWidth: 2)
+            else if (!isUnavailable)
+              Icon(Icons.chevron_right_rounded, size: 20, color: hintColor),
+          ],
         ),
       ),
+    );
+    return Semantics(
+      button: onTap != null,
+      label: onTap != null
+          ? '$label 정류장, ${value ?? '선택 안 됨'}, 변경'
+          : '$label 정류장, ${value ?? '선택 안 됨'}',
+      excludeSemantics: true,
+      child: onTap != null ? ScaleButton(onTap: onTap, child: content) : content,
     );
   }
 

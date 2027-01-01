@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:get/get.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/viewmodel/ai_chat_viewmodel.dart';
@@ -15,12 +16,12 @@ import 'package:hsro/features/ai/widgets/ai_aurora_backdrop.dart';
 import 'package:hsro/features/ai/widgets/ai_debug_location_sheet.dart';
 import 'package:hsro/features/ai/widgets/ai_engine_selector.dart';
 import 'package:hsro/features/ai/widgets/ai_chat_surface.dart';
+import 'package:hsro/features/ai/widgets/ai_error_report_sheet.dart';
 import 'package:hsro/features/ai/widgets/ai_first_visit_intro.dart';
 import 'package:hsro/features/ai/widgets/ai_info_cards.dart';
 import 'package:hsro/features/ai/widgets/ai_quota_counter.dart';
 import 'package:hsro/features/ai/widgets/ai_thinking_section.dart';
 import 'package:hsro/features/ai/widgets/hotong_ai_logo.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:hsro/shared/widgets/app_top_bar.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
@@ -214,6 +215,27 @@ class _AiChatViewState extends State<AiChatView> with TickerProviderStateMixin {
     await widget.viewModel.sendMessage(text);
   }
 
+  Future<void> _handleReportError(AiChatMessage message) async {
+    final reported = await showAiErrorReportSheet(
+      context,
+      onSubmit: (reason, comment) => widget.viewModel.reportAssistantMessage(
+        messageId: message.id,
+        reason: reason,
+        comment: comment,
+      ),
+    );
+    if (!reported || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('오류 제보가 접수되었어요. 개선에 참고할게요.'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
+
   Future<void> _selectSuggestion(AiSuggestion suggestion) async {
     if (widget.viewModel.isGenerating.value) return;
     HapticFeedback.lightImpact();
@@ -393,11 +415,18 @@ class _AiChatViewState extends State<AiChatView> with TickerProviderStateMixin {
                                       onReverseShuttle: reverse,
                                     );
                                   }
-                                  return _AssistantMessage(
-                                    key: ValueKey(item.id),
-                                    message: item,
-                                    onReverseShuttle: reverse,
-                                    onGrow: _scrollToBottom,
+                                  return Obx(
+                                    () => _AssistantMessage(
+                                      key: ValueKey(item.id),
+                                      message: item,
+                                      isReported: widget
+                                          .viewModel
+                                          .reportedMessageIds
+                                          .contains(item.id),
+                                      onReport: () => _handleReportError(item),
+                                      onReverseShuttle: reverse,
+                                      onGrow: _scrollToBottom,
+                                    ),
                                   );
                                 },
                               ),
@@ -595,11 +624,15 @@ class _AssistantMessage extends StatefulWidget {
     required this.message,
     required this.onReverseShuttle,
     required this.onGrow,
+    this.isReported = false,
+    this.onReport,
   });
 
   final AiChatMessage message;
   final Future<void> Function(AiShuttleJourneyCard card) onReverseShuttle;
   final VoidCallback onGrow;
+  final bool isReported;
+  final VoidCallback? onReport;
 
   @override
   State<_AssistantMessage> createState() => _AssistantMessageState();
@@ -695,6 +728,8 @@ class _AssistantMessageState extends State<_AssistantMessage>
     visibleText: _visibleText(),
     showTrailingCards: !_isRevealing,
     animateEntrance: _isLive,
+    isReported: widget.isReported,
+    onReport: widget.onReport,
     onReverseShuttle: widget.onReverseShuttle,
   );
 }
@@ -745,6 +780,8 @@ class _MessageBubble extends StatelessWidget {
     required this.animateEntrance,
     this.visibleText,
     this.showTrailingCards = true,
+    this.isReported = false,
+    this.onReport,
   });
 
   final AiChatMessage message;
@@ -755,6 +792,8 @@ class _MessageBubble extends StatelessWidget {
   /// 지금까지 보여줄 본문. null이면 전체를 보여준다.
   final String? visibleText;
   final bool showTrailingCards;
+  final bool isReported;
+  final VoidCallback? onReport;
   final Future<void> Function(AiShuttleJourneyCard card) onReverseShuttle;
 
   @override
@@ -890,7 +929,60 @@ class _MessageBubble extends StatelessWidget {
             ],
           ],
         ],
+        if (!message.isThinking &&
+            !message.isError &&
+            !message.keepOnDevice &&
+            showTrailingCards &&
+            hasVisibleContent &&
+            onReport != null) ...[
+          const SizedBox(height: 8),
+          _ReportErrorAction(isReported: isReported, onTap: onReport!),
+        ],
       ],
+    );
+  }
+}
+
+class _ReportErrorAction extends StatelessWidget {
+  const _ReportErrorAction({required this.isReported, required this.onTap});
+
+  final bool isReported;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final mutedColor = UpcomingDepartureColors.muted(context);
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: isReported ? null : onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isReported
+                    ? PhosphorIconsFill.checkCircle
+                    : PhosphorIconsRegular.flag,
+                size: 13,
+                color: mutedColor.withValues(alpha: isReported ? 0.7 : 0.85),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                isReported ? '제보됨' : '오류 제보',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: mutedColor.withValues(alpha: isReported ? 0.7 : 0.85),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1119,174 +1211,199 @@ class _InputBar extends StatelessWidget {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 8, 16, 12 + bottomInset),
-      child: Obx(() {
-        final busy = viewModel.isGenerating.value;
-        return ValueListenableBuilder<TextEditingValue>(
-          valueListenable: controller,
-          builder: (context, value, child) {
-            final hasText = value.text.trim().isNotEmpty;
-            final energized = busy || hasText;
-            final borderColor = busy
-                ? (isDark
-                      ? const Color(0xFFD77BC4).withValues(alpha: 0.42)
-                      : const Color(0xFFB0408F).withValues(alpha: 0.34))
-                : hasText
-                ? (isDark
-                      ? const Color(0xFFE07BA8).withValues(alpha: 0.28)
-                      : const Color(0xFFB8407F).withValues(alpha: 0.24))
-                : (isDark
-                      ? Colors.white.withValues(alpha: 0.1)
-                      : const Color(0xFFB8407F).withValues(alpha: 0.14));
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 8 + bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Obx(() {
+            final busy = viewModel.isGenerating.value;
+            return ValueListenableBuilder<TextEditingValue>(
+              valueListenable: controller,
+              builder: (context, value, child) {
+                final hasText = value.text.trim().isNotEmpty;
+                final energized = busy || hasText;
+                final borderColor = busy
+                    ? (isDark
+                          ? const Color(0xFFD77BC4).withValues(alpha: 0.42)
+                          : const Color(0xFFB0408F).withValues(alpha: 0.34))
+                    : hasText
+                    ? (isDark
+                          ? const Color(0xFFE07BA8).withValues(alpha: 0.28)
+                          : const Color(0xFFB8407F).withValues(alpha: 0.24))
+                    : (isDark
+                          ? Colors.white.withValues(alpha: 0.1)
+                          : const Color(0xFFB8407F).withValues(alpha: 0.14));
 
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              constraints: const BoxConstraints(minHeight: 52),
-              decoration: BoxDecoration(
-                color: cardColor,
-                borderRadius: BorderRadius.circular(28),
-                border: Border.all(color: borderColor),
-                boxShadow: isDark
-                    ? (energized
-                          ? [
-                              BoxShadow(
-                                color: const Color(
-                                  0xFFA84A9C,
-                                ).withValues(alpha: busy ? 0.22 : 0.14),
-                                blurRadius: busy ? 24 : 18,
-                                offset: const Offset(0, 4),
-                              ),
-                            ]
-                          : null)
-                    : [
-                        BoxShadow(
-                          color:
-                              (busy
-                                      ? const Color(0xFFA84A9C)
-                                      : const Color(0xFFB8407F))
-                                  .withValues(
-                                    alpha: busy
-                                        ? 0.16
-                                        : (hasText ? 0.12 : 0.08),
+                return AnimatedContainer(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  constraints: const BoxConstraints(minHeight: 52),
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(color: borderColor),
+                    boxShadow: isDark
+                        ? (energized
+                              ? [
+                                  BoxShadow(
+                                    color: const Color(
+                                      0xFFA84A9C,
+                                    ).withValues(alpha: busy ? 0.22 : 0.14),
+                                    blurRadius: busy ? 24 : 18,
+                                    offset: const Offset(0, 4),
                                   ),
-                          blurRadius: busy ? 26 : 20,
-                          offset: const Offset(0, 6),
-                        ),
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-              ),
-              child: child,
-            );
-          },
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  minLines: 1,
-                  maxLines: 4,
-                  maxLength: 200,
-                  maxLengthEnforcement: MaxLengthEnforcement.enforced,
-                  buildCounter:
-                      (
-                        context, {
-                        required currentLength,
-                        required isFocused,
-                        required maxLength,
-                      }) {
-                        if (maxLength == null || currentLength < 170) {
-                          return null;
-                        }
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8, bottom: 8),
-                          child: Text(
-                            '$currentLength/$maxLength',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: currentLength >= maxLength
-                                  ? const Color(0xFFDC2626)
-                                  : mutedColor,
+                                ]
+                              : null)
+                        : [
+                            BoxShadow(
+                              color:
+                                  (busy
+                                          ? const Color(0xFFA84A9C)
+                                          : const Color(0xFFB8407F))
+                                      .withValues(
+                                        alpha: busy
+                                            ? 0.16
+                                            : (hasText ? 0.12 : 0.08),
+                                      ),
+                              blurRadius: busy ? 26 : 20,
+                              offset: const Offset(0, 6),
                             ),
-                          ),
-                        );
-                      },
-                  textInputAction: TextInputAction.send,
-                  onTapOutside: (_) =>
-                      FocusManager.instance.primaryFocus?.unfocus(),
-                  onSubmitted: (_) => onSubmit(),
-                  style: TextStyle(fontSize: 15, color: titleColor),
-                  decoration: InputDecoration(
-                    hintText: '호통 AI에게 물어보기',
-                    hintStyle: TextStyle(fontSize: 15, color: mutedColor),
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.fromLTRB(20, 15, 8, 15),
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.04),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
                   ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(6),
-                child: ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: controller,
-                  builder: (context, value, _) {
-                    final hasText = value.text.trim().isNotEmpty;
-                    return Obx(() {
-                      final busy = viewModel.isGenerating.value;
-                      final isActive = busy || hasText;
-                      final buttonBg = isActive
-                          ? titleColor
-                          : (isDark
-                                ? Colors.white.withValues(alpha: 0.08)
-                                : Colors.black.withValues(alpha: 0.06));
-                      final iconColor = isActive
-                          ? (isDark ? const Color(0xFF16181D) : Colors.white)
-                          : mutedColor;
+                  child: child,
+                );
+              },
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: controller,
+                      minLines: 1,
+                      maxLines: 4,
+                      maxLength: 200,
+                      maxLengthEnforcement: MaxLengthEnforcement.enforced,
+                      buildCounter:
+                          (
+                            context, {
+                            required currentLength,
+                            required isFocused,
+                            required maxLength,
+                          }) {
+                            if (maxLength == null || currentLength < 170) {
+                              return null;
+                            }
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                right: 8,
+                                bottom: 8,
+                              ),
+                              child: Text(
+                                '$currentLength/$maxLength',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: currentLength >= maxLength
+                                      ? const Color(0xFFDC2626)
+                                      : mutedColor,
+                                ),
+                              ),
+                            );
+                          },
+                      textInputAction: TextInputAction.send,
+                      onTapOutside: (_) =>
+                          FocusManager.instance.primaryFocus?.unfocus(),
+                      onSubmitted: (_) => onSubmit(),
+                      style: TextStyle(fontSize: 15, color: titleColor),
+                      decoration: InputDecoration(
+                        hintText: '호통 AI에게 물어보기',
+                        hintStyle: TextStyle(fontSize: 15, color: mutedColor),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.fromLTRB(
+                          20,
+                          15,
+                          8,
+                          15,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: controller,
+                      builder: (context, value, _) {
+                        final hasText = value.text.trim().isNotEmpty;
+                        return Obx(() {
+                          final busy = viewModel.isGenerating.value;
+                          final isActive = busy || hasText;
+                          final buttonBg = isActive
+                              ? titleColor
+                              : (isDark
+                                    ? Colors.white.withValues(alpha: 0.08)
+                                    : Colors.black.withValues(alpha: 0.06));
+                          final iconColor = isActive
+                              ? (isDark
+                                    ? const Color(0xFF16181D)
+                                    : Colors.white)
+                              : mutedColor;
 
-                      return Tooltip(
-                        message: busy ? '응답 중지' : '보내기',
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          curve: Curves.easeOutCubic,
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: buttonBg,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Material(
-                            color: Colors.transparent,
-                            shape: const CircleBorder(),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: busy
-                                  ? onStop
-                                  : (hasText ? onSubmit : null),
-                              child: Icon(
-                                busy
-                                    ? PhosphorIconsFill.stop
-                                    : PhosphorIconsBold.arrowUp,
-                                size: busy ? 16 : 19,
-                                color: iconColor,
+                          return Tooltip(
+                            message: busy ? '응답 중지' : '보내기',
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 160),
+                              curve: Curves.easeOutCubic,
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: buttonBg,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Material(
+                                color: Colors.transparent,
+                                shape: const CircleBorder(),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: busy
+                                      ? onStop
+                                      : (hasText ? onSubmit : null),
+                                  child: Icon(
+                                    busy
+                                        ? PhosphorIconsFill.stop
+                                        : PhosphorIconsBold.arrowUp,
+                                    size: busy ? 16 : 19,
+                                    color: iconColor,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                      );
-                    });
-                  },
-                ),
+                          );
+                        });
+                      },
+                    ),
+                  ),
+                ],
               ),
-            ],
+            );
+          }),
+          const SizedBox(height: 8),
+          Text(
+            '호통 AI는 틀릴 수 있어요. 중요한 시간표는 직접 확인해 주세요.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 11,
+              height: 1.3,
+              color: mutedColor.withValues(alpha: 0.78),
+            ),
           ),
-        );
-      }),
+        ],
+      ),
     );
   }
 }

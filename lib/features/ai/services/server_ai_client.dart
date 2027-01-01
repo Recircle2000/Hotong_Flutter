@@ -44,22 +44,24 @@ AiInfoCard? parseServerAiInfoCard(Map<String, dynamic> map) {
   switch (type) {
     case 'shuttle_journey':
       final rawJourneys = (map['journeys'] as List?) ?? const [];
+      AiShuttleJourneyItem parseJourney(Map j) => AiShuttleJourneyItem(
+        departureTime: j['departureTime']?.toString() ?? '',
+        arrivalTime: j['arrivalTime']?.toString() ?? '',
+        routeName: j['routeName']?.toString() ?? '',
+        durationMinutes: (j['durationMinutes'] as num?)?.toInt() ?? 0,
+        minutesLeft: (j['minutesLeft'] as num?)?.toInt(),
+        isLastBus: j['isLastBus'] == true,
+      );
+      final rawPrevJourney = map['previousJourney'];
       return AiShuttleJourneyCard(
         origin: map['origin']?.toString() ?? '',
         destination: map['destination']?.toString() ?? '',
         dateLabel: map['dateLabel']?.toString() ?? '',
         scheduleType: map['scheduleType']?.toString() ?? '',
         totalCount: (map['totalCount'] as num?)?.toInt() ?? 0,
-        journeys: rawJourneys.whereType<Map>().map((j) {
-          return AiShuttleJourneyItem(
-            departureTime: j['departureTime']?.toString() ?? '',
-            arrivalTime: j['arrivalTime']?.toString() ?? '',
-            routeName: j['routeName']?.toString() ?? '',
-            durationMinutes: (j['durationMinutes'] as num?)?.toInt() ?? 0,
-            minutesLeft: (j['minutesLeft'] as num?)?.toInt(),
-            isLastBus: j['isLastBus'] == true,
-          );
-        }).toList(),
+        journeys: rawJourneys.whereType<Map>().map(parseJourney).toList(),
+        previousJourney:
+            rawPrevJourney is Map ? parseJourney(rawPrevJourney) : null,
         lastDeparture: map['lastDeparture']?.toString(),
         afterTime: map['afterTime']?.toString(),
         arriveBy: map['arriveBy']?.toString(),
@@ -69,19 +71,20 @@ AiInfoCard? parseServerAiInfoCard(Map<String, dynamic> map) {
 
     case 'shuttle_departures':
       final rawDeps = (map['departures'] as List?) ?? const [];
+      AiShuttleDepartureItem parseDep(Map d) => AiShuttleDepartureItem(
+        departureTime: d['departureTime']?.toString() ?? '',
+        routeName: d['routeName']?.toString() ?? '',
+        minutesLeft: (d['minutesLeft'] as num?)?.toInt(),
+        isLastBus: d['isLastBus'] == true,
+      );
+      final rawPrevDep = map['previousDeparture'];
       return AiShuttleDeparturesCard(
         campus: map['campus']?.toString() ?? '아산',
         dateLabel: map['dateLabel']?.toString() ?? '',
         scheduleType: map['scheduleType']?.toString() ?? '',
         totalCount: (map['totalCount'] as num?)?.toInt() ?? 0,
-        departures: rawDeps.whereType<Map>().map((d) {
-          return AiShuttleDepartureItem(
-            departureTime: d['departureTime']?.toString() ?? '',
-            routeName: d['routeName']?.toString() ?? '',
-            minutesLeft: (d['minutesLeft'] as num?)?.toInt(),
-            isLastBus: d['isLastBus'] == true,
-          );
-        }).toList(),
+        departures: rawDeps.whereType<Map>().map(parseDep).toList(),
+        previousDeparture: rawPrevDep is Map ? parseDep(rawPrevDep) : null,
         lastDeparture: map['lastDeparture']?.toString(),
         afterTime: map['afterTime']?.toString(),
         intent: _parseIntent(map['intent']?.toString()),

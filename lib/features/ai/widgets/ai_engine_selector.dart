@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/services/ai_service.dart';
 import 'package:hsro/features/ai/viewmodel/ai_chat_viewmodel.dart';
-import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
 
 /// 상단바 제목. 누르면 답변할 AI(클라우드/온디바이스)를 고르는 메뉴가 열린다.

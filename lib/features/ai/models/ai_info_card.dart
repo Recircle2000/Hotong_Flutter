@@ -35,6 +35,7 @@ class AiShuttleJourneyCard extends AiInfoCard {
     required this.scheduleType,
     required this.totalCount,
     required this.journeys,
+    this.previousJourney,
     this.lastDeparture,
     this.afterTime,
     this.arriveBy,
@@ -48,6 +49,7 @@ class AiShuttleJourneyCard extends AiInfoCard {
   final String scheduleType;
   final int totalCount;
   final List<AiShuttleJourneyItem> journeys;
+  final AiShuttleJourneyItem? previousJourney;
   final String? lastDeparture;
   final String? afterTime;
   final String? arriveBy;
@@ -76,6 +78,7 @@ class AiShuttleDeparturesCard extends AiInfoCard {
     required this.scheduleType,
     required this.totalCount,
     required this.departures,
+    this.previousDeparture,
     this.lastDeparture,
     this.afterTime,
     this.intent = ShuttleQueryIntent.next,
@@ -87,6 +90,7 @@ class AiShuttleDeparturesCard extends AiInfoCard {
   final String scheduleType;
   final int totalCount;
   final List<AiShuttleDepartureItem> departures;
+  final AiShuttleDepartureItem? previousDeparture;
   final String? lastDeparture;
   final String? afterTime;
   final ShuttleQueryIntent intent;

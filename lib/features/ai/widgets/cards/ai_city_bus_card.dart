@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
 import 'package:hsro/features/ai/widgets/cards/ai_card_parts.dart';
 import 'package:hsro/features/city_bus/view/grouped_bus_view.dart';
@@ -71,7 +72,7 @@ class _OnDeviceLocationNoticeState extends State<AiOnDeviceLocationNotice> {
             Padding(
               padding: const EdgeInsets.only(left: 22, right: 8, bottom: 4),
               child: Text(
-                '호통은 개인정보 보호를 위해 개인 위치정보를 서버로 전송하지 않아요. '
+                '호통은 개인정보 보호를 위해 현재 위치 좌표를 서버로 전송하지 않아요. '
                 '그래서 가까운 정류장을 찾고 답변하는 일은 기기 안에서 했어요.',
                 style: style.copyWith(height: 1.5),
               ),

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:hsro/features/ai/models/ai_chat_message.dart';
 import 'package:hsro/features/ai/models/ai_info_card.dart';
+import 'package:hsro/features/ai/services/ai_error_report_service.dart';
 import 'package:hsro/features/ai/services/ai_local_lookup_service.dart';
 import 'package:hsro/features/ai/services/ai_service.dart';
 import 'package:hsro/features/ai/services/server_ai_client.dart';
@@ -58,7 +59,9 @@ class AiChatViewModel extends GetxController {
     CityBusStopsLoader? cityBusStopsLoader,
     DateTime Function()? nowProvider,
     AiPositionProvider? positionProvider,
+    AiErrorReportService? errorReportService,
   }) : _client = client ?? HybridHsroAiClient(),
+       _errorReportService = errorReportService ?? AiErrorReportService(),
        _lookup = AiLocalLookupService(
          shuttleRepository: shuttleRepository,
          subwayRepository: subwayRepository,
@@ -73,6 +76,7 @@ class AiChatViewModel extends GetxController {
        );
 
   final HsroAiClient _client;
+  final AiErrorReportService _errorReportService;
   final AiLocalLookupService _lookup;
   DateTime? _lastLocationRefreshAt;
 
@@ -83,6 +87,7 @@ class AiChatViewModel extends GetxController {
   final isInitialized = false.obs;
   final isGenerating = false.obs;
   final messages = <AiChatMessage>[].obs;
+  final reportedMessageIds = <String>{}.obs;
 
   /// 입력창 위에 띄워 한 손으로 바로 선택할 수 있는 현재 역질문/선택지 창.
   final pendingClarification = Rxn<AiClarification>();
@@ -1689,9 +1694,65 @@ class AiChatViewModel extends GetxController {
     }
   }
 
+  Future<void> reportAssistantMessage({
+    required String messageId,
+    required AiErrorReportReason reason,
+    String? comment,
+  }) async {
+    final idx = messages.indexWhere((m) => m.id == messageId);
+    if (idx < 0) return;
+    final assistant = messages[idx];
+    if (assistant.role != AiMessageRole.assistant || assistant.keepOnDevice) {
+      return;
+    }
+
+    var userIdx = -1;
+    for (var i = idx - 1; i >= 0; i--) {
+      if (messages[i].role == AiMessageRole.user) {
+        userIdx = i;
+        break;
+      }
+    }
+
+    final userMsg = userIdx >= 0 ? messages[userIdx] : null;
+    final userText = userMsg == null
+        ? '(질문 없음)'
+        : (userMsg.keepOnDevice
+              ? (userMsg.serverHistoryText ?? '(기기 내 처리 질문)')
+              : userMsg.text);
+
+    final history = <({String role, String text})>[];
+    final historyEnd = userIdx >= 0 ? userIdx : idx;
+    for (var i = 0; i < historyEnd; i++) {
+      final item = messages[i];
+      if (item.isError || item.isThinking) continue;
+      final text = item.keepOnDevice
+          ? (item.serverHistoryText ?? '')
+          : item.text;
+      if (text.trim().isEmpty) continue;
+      history.add((
+        role: item.role == AiMessageRole.user ? 'user' : 'assistant',
+        text: text,
+      ));
+    }
+
+    await _errorReportService.submitReport(
+      reason: reason,
+      comment: comment,
+      userMessage: userText,
+      aiAnswer: assistant.text,
+      history: history,
+      steps: assistant.steps,
+      cards: assistant.cards,
+      campus: resolveAiCampus(null),
+    );
+    reportedMessageIds.add(messageId);
+  }
+
   Future<void> clearConversation() async {
     await stopGeneration();
     messages.clear();
+    reportedMessageIds.clear();
     _closeClarification();
     _turnsSinceCompact = 0;
     _toolCallsSinceCompact = 0;

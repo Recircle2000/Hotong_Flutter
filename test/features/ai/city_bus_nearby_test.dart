@@ -351,7 +351,7 @@ void main() {
         tester.getTopLeft(notice).dy,
         greaterThan(tester.getBottomLeft(find.text('천안캠퍼스 방면')).dy),
       );
-      final reason = find.textContaining('개인 위치정보를 서버로 전송하지 않아요');
+      final reason = find.textContaining('현재 위치 좌표를 서버로 전송하지 않아요');
       expect(reason, findsNothing);
       await tester.tap(find.text('왜 클라우드에서 답변하지 않나요?'));
       await tester.pump();

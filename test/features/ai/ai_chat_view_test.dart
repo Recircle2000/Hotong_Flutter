@@ -52,7 +52,7 @@ void main() {
 
     // 글자 없이 아이콘만 있지만 화면 낭독기에는 이름을 알려준다.
     expect(find.text('호통 AI'), findsNothing);
-    expect(find.bySemanticsLabel('호통 AI 열기'), findsOneWidget);
+    expect(find.bySemanticsLabel('호통 AI 열기 (베타)'), findsOneWidget);
     expect(tester.getSize(find.byType(HomeAiButton)), const Size.square(48));
 
     await tester.tap(find.byType(HomeAiButton));

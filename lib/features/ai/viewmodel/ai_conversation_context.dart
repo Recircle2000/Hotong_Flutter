@@ -215,9 +215,13 @@ AiTurnPrompt composeAiTurnPrompt(
   final locationRewrite = inheritedRouteHint == null && !isServerBacked
       ? applyNearbyOriginIfNeeded(text, nearbyPlace)
       : null;
+  final suppressDefaultSubway =
+      lastAnswer != null && _isCrossDomainFollowUp(text);
   final contextHint =
       inheritedRouteHint ??
-      (serverCanAnswer ? buildDefaultSubwayStationHint(text) : null);
+      (serverCanAnswer && !suppressDefaultSubway
+          ? buildDefaultSubwayStationHint(text)
+          : null);
   return (
     text: contextHint != null
         ? '$text\n($contextHint)'
@@ -409,6 +413,15 @@ String? _crossDomainRouteHint(
     }
   }
   if (targetDomain == AiToolDomain.subway) {
+    if (latestCard is AiTrainCard && latestCard.stations.length == 1) {
+      final st = latestCard.stations.first.station;
+      if (st.contains('천안아산') || st == '아산' || st.contains('아산역')) {
+        return '아산역 1호선 지하철';
+      }
+      if (st == '천안' || st.contains('천안역')) {
+        return '천안역 1호선 지하철';
+      }
+    }
     final place = switch (latestCard) {
       final AiShuttleJourneyCard c => '${c.destination} ${c.origin}',
       final AiCityBusCard c =>

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:hsro/app/theme/upcoming_departure_colors.dart';
 import 'package:hsro/features/ai/widgets/ai_chat_surface.dart';
 import 'package:hsro/features/home/widgets/upcoming_departure_card.dart';
 import 'package:phosphoricons_flutter/phosphoricons_flutter.dart';
@@ -190,6 +191,8 @@ class AiTransitRow extends StatelessWidget {
     this.badge,
     this.trailing,
     this.trailingColor,
+    this.isMuted = false,
+    this.isHighlighted = false,
   });
 
   /// 왼쪽 고정폭 칸. [leadColor]가 있으면 시각 대신 노선명으로 본다.
@@ -204,65 +207,110 @@ class AiTransitRow extends StatelessWidget {
   /// 값이 있으면 오른쪽 글을 강조한다. 바로 다음 편·곧 도착할 버스에 쓴다.
   final Color? trailingColor;
 
+  /// 직전 셔틀처럼 참고용으로 보여주는 흐린 줄.
+  final bool isMuted;
+
+  /// 사용자가 찾은 핵심 편을 무채색 인셋 배경과 타이포그래피 대비로 차분하게 강조한다.
+  final bool isHighlighted;
+
   /// 글씨 크기를 감안한 폭이 이보다 좁으면 오른쪽 글을 아랫줄로 내린다.
   static const _stackBelowWidth = 250.0;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final scaler = MediaQuery.textScalerOf(context);
-      final stacked = constraints.maxWidth < scaler.scale(_stackBelowWidth);
-      final trailingText = trailing == null
-          ? null
-          : Text(
-              trailing!,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: trailingColor == null
-                    ? FontWeight.w400
-                    : FontWeight.w600,
-                color: trailingColor ?? UpcomingDepartureColors.muted(context),
-                fontFeatures: tabularFigures,
-              ),
-            );
-      final description = _buildDescription(context);
+  Widget build(BuildContext context) {
+    final row = LayoutBuilder(
+      builder: (context, constraints) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final stacked = constraints.maxWidth < scaler.scale(_stackBelowWidth);
+        final effectiveLeadColor =
+            leadColor ??
+            (isMuted
+                ? UpcomingDepartureColors.muted(context)
+                : UpcomingDepartureColors.title(context));
+        final trailingText = trailing == null
+            ? null
+            : Text(
+                trailing!,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: isHighlighted || trailingColor != null
+                      ? FontWeight.w600
+                      : FontWeight.w400,
+                  color: isMuted
+                      ? UpcomingDepartureColors.muted(context)
+                      : (trailingColor ??
+                            (isHighlighted
+                                ? UpcomingDepartureColors.title(context)
+                                : UpcomingDepartureColors.muted(context))),
+                  fontFeatures: tabularFigures,
+                ),
+              );
+        final description = _buildDescription(context);
 
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.baseline,
-        textBaseline: TextBaseline.alphabetic,
-        children: [
-          SizedBox(
-            width: scaler.scale(70),
-            child: Text(
-              lead,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: leadColor == null ? 21 : 17,
-                height: 1.25,
-                fontWeight: FontWeight.w600,
-                color: leadColor ?? UpcomingDepartureColors.title(context),
-                fontFeatures: tabularFigures,
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            SizedBox(
+              width: scaler.scale(70),
+              child: Text(
+                lead,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: leadColor == null ? 21 : 17,
+                  height: 1.25,
+                  fontWeight: isHighlighted
+                      ? FontWeight.w700
+                      : (isMuted ? FontWeight.w500 : FontWeight.w600),
+                  color: effectiveLeadColor,
+                  fontFeatures: tabularFigures,
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: stacked && trailingText != null
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [description, trailingText],
-                  )
-                : description,
-          ),
-          if (!stacked && trailingText != null) ...[
-            const SizedBox(width: 8),
-            trailingText,
+            const SizedBox(width: 4),
+            Expanded(
+              child: stacked && trailingText != null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [description, trailingText],
+                    )
+                  : description,
+            ),
+            if (!stacked && trailingText != null) ...[
+              const SizedBox(width: 8),
+              trailingText,
+            ],
           ],
-        ],
+        );
+      },
+    );
+
+    if (isHighlighted) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: -10,
+              right: -10,
+              top: -8,
+              bottom: -8,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AiChatSurface.inset(context),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+            row,
+          ],
+        ),
       );
-    },
-  );
+    }
+    return isMuted ? Opacity(opacity: 0.5, child: row) : row;
+  }
 
   Widget _buildDescription(BuildContext context) => Row(
     crossAxisAlignment: CrossAxisAlignment.baseline,
@@ -287,7 +335,12 @@ class AiTransitRow extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 15,
-              color: UpcomingDepartureColors.secondary(context),
+              fontWeight: isHighlighted ? FontWeight.w500 : FontWeight.w400,
+              color: isMuted
+                  ? UpcomingDepartureColors.muted(context)
+                  : (isHighlighted
+                        ? UpcomingDepartureColors.title(context)
+                        : UpcomingDepartureColors.secondary(context)),
               fontFeatures: tabularFigures,
             ),
           ),
